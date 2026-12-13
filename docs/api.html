@@ -38,12 +38,19 @@
     </details>
     <main id="content">
       <h1>API reference</h1>
+      <p><strong>Free-threaded CPython only.</strong> Use Python 3.14t or 3.15t with the GIL disabled. <code>go.run</code> refuses to start with the GIL enabled.</p>
       <p>Use <code>import goroutines as go</code>. The examples below use version 0.1.0 and the <a href="https://github.com/h0rv/tonio/tree/846d814e584307247f022cc481ee71de2545aecc">pinned TonIO fork</a>.</p>
 
       <h2 id="run">Run a program</h2>
       <pre><code>go.run(main, threads=None, blocking_threads=None, context=False)</code></pre>
       <p>Pass an async function, not <code>main()</code>. Call <code>go.run</code> once per process on the main thread. It returns the result of <code>main</code> or raises its exception.</p>
-      <p>Use <code>threads</code> for coroutine workers and <code>blocking_threads</code> for synchronous work. Both counts must be positive. See the <a href="index.html#workers">defaults</a>.</p>
+      <p>The thread that calls <code>go.run</code> is not the thread that runs <code>main()</code>.</p>
+      <ul>
+        <li>The main thread checks for ready sockets and expired timers. It does not run your request handlers.</li>
+        <li><code>threads</code> sets how many worker threads run coroutines, including <code>main()</code>. The default is the number of available CPUs, up to four.</li>
+        <li><code>blocking_threads</code> limits the separate pool for synchronous functions passed to <code>go.spawn</code> or wrapped with <code>@go.offload</code>. The default is one thread per available CPU.</li>
+      </ul>
+      <p>Both counts must be positive. All threads share one Python heap. With the GIL disabled, workers can execute Python code in parallel on different CPU cores.</p>
       <p>Set <code>context=True</code> if you use <code>ContextVar</code> for request data. Start a separate job for each request so changes to its context stay local to the job.</p>
 
       <h2 id="spawn">Start a job</h2>
@@ -112,6 +119,7 @@ go.run(main)</code></pre>
       <p>For existing sync callbacks in Starlette 1.10.0 and FastAPI 0.168.0, see the <a href="https://github.com/h0rv/python-goroutines#http-callbacks">optional framework patch</a>. It affects the whole process. Importing the library does not activate it.</p>
 
       <h2 id="limits">Runtime limits</h2>
+      <p>A blocking call inside <code>async def</code> occupies its worker, not the main I/O thread. If all coroutine workers block, ready jobs must wait. See <a href="index.html#workers">how to move a blocking call to the separate pool</a>.</p>
       <p>TonIO can move ready jobs between workers. It cannot interrupt a running Python function. A cancelled job cannot stop a system call already running on the blocking pool.</p>
       <p>Never hold a thread lock across an <code>await</code>. Only use <code>go.block_on(coro)</code> from an external Python thread while <code>go.run</code> is active. It raises <code>RuntimeError</code> on the main thread or a worker.</p>
       <p>There is no asyncio or AnyIO event loop. An ordinary Uvicorn worker cannot run this code directly.</p>

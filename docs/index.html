@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Goroutines for Python</title>
-  <meta name="description" content="Run functions in parallel on free-threaded Python. Install goroutines, start jobs and send values through typed channels.">
+  <meta name="description" content="Free-threaded CPython only. TonIO checks for I/O on the main thread. Your code runs on separate worker threads.">
   <link rel="canonical" href="https://horv.co/python-goroutines/">
   <link rel="icon" href="assets/mark.svg">
   <link rel="stylesheet" href="assets/pico.min.css">
@@ -26,7 +26,7 @@
           <a href="#install">Install</a>
           <a href="#spawn">Run two jobs</a>
           <a href="#channel">Send values</a>
-          <a href="#workers">Choose workers</a>
+          <a href="#workers">Blocking calls</a>
         </div>
         <a href="api.html">API reference</a>
         <a href="api.html#limits">Runtime limits</a>
@@ -35,11 +35,13 @@
     </details>
     <main id="content">
       <h1>Goroutines for Python</h1>
-      <p>Run Python functions in parallel. Await a job for its result or use a channel to pass values between jobs.</p>
-      <p>This is an experimental library for free-threaded CPython. <a href="https://github.com/gi0baro/tonio">TonIO</a> schedules the jobs and handles I/O.</p>
+      <p><strong>Free-threaded CPython only.</strong> Use Python 3.14t or 3.15t with the GIL disabled. Regular CPython cannot run <code>goroutines</code>.</p>
+      <p>In asyncio, a blocking call on the event loop thread delays every other task on that loop. Even a single slow file read can hold up unrelated requests.</p>
+      <p><code>goroutines</code> keeps your handlers off the event loop. <a href="https://github.com/gi0baro/tonio">TonIO</a> runs the I/O loop on the main thread. Separate worker threads run your async functions, even <code>main()</code>. With the GIL disabled, those workers can run Python code in parallel.</p>
+      <p>If one worker blocks, the main thread can still notice incoming requests. Another free worker can respond. <a href="#workers">What if all the workers block?</a></p>
 
       <h2 id="install">Install</h2>
-      <p>Use Python 3.14t or 3.15t with the GIL disabled. Install <a href="https://docs.astral.sh/uv/">uv</a> and <a href="https://rustup.rs/">Rust</a> first. In your project, run:</p>
+      <p>This library is experimental. Install <a href="https://docs.astral.sh/uv/">uv</a> and <a href="https://rustup.rs/">Rust</a> first. In a project that uses free-threaded Python, run:</p>
       <pre><code><em>uv</em> add git+https://github.com/h0rv/python-goroutines.git</code></pre>
       <details>
         <summary>Start a new project instead</summary>
@@ -47,9 +49,9 @@
         <pre><code><em>uv</em> init --bare --python 3.14t
 <em>uv</em> python pin 3.14t
 <em>uv</em> add git+https://github.com/h0rv/python-goroutines.git</code></pre>
-        <p>Check that the following command prints <code>False</code>:</p>
-        <pre><code><em>uv</em> run python -c <i>"import sys; print(sys._is_gil_enabled())"</i></code></pre>
       </details>
+      <p>Check that the GIL is off. This command should print <samp>False</samp>:</p>
+      <pre><code><em>uv</em> run python -c <i>"import sys; print(sys._is_gil_enabled())"</i></code></pre>
 
       <h2 id="spawn">Run two jobs</h2>
       <p>Start both jobs before you wait for either one. Each call to <code>go.spawn</code> returns a handle. Await it once to get the result.</p>
@@ -99,10 +101,18 @@ go.run(main)</code></pre>
       <p>The program prints <samp>0</samp>, <samp>1</samp>, <samp>4</samp>, <samp>9</samp> and <samp>16</samp>. The channel holds two values. If both slots are full, the producer waits until you read one.</p>
       <p>The producer closes the channel when it leaves <code>async with</code>. The loop reads any remaining values before it ends.</p>
 
-      <h2 id="workers">Choose workers</h2>
-      <p>Start with <code>go.run(main)</code>. TonIO checks for I/O on the main thread. By default, up to four workers run async functions. A separate pool runs synchronous functions and can grow to one thread per available CPU.</p>
-      <p>A blocking call inside an async function stops its worker. Use <code>await go.spawn(fn, arg)</code> for a synchronous function that might block. For a large input, <a href="api.html#for-each">limit how many calls run at once</a>.</p>
-      <p id="api">See the <a href="api.html">API reference</a> for task groups, timeouts and cancellation. The <a href="benchmarks.html#blocking">worker tests</a> show what happens when all workers block.</p>
+      <h2 id="workers">Keep workers free for incoming requests</h2>
+      <p>Writing <code>async def</code> does not make a file read asynchronous. If you call <code>path.read_bytes()</code> directly, the worker waits for the disk. If every worker does this, the main thread can still detect a ready socket, but no worker can respond.</p>
+      <p>Pass the function to <code>go.spawn</code> without calling it. A thread in the blocking pool reads the file. While you await the result, the async worker can run another job.</p>
+      <pre><code><b>from</b> pathlib <b>import</b> Path
+
+<b>import</b> goroutines <b>as</b> go
+
+
+<b>async def</b> <em>read_file</em>(path: Path) -&gt; bytes:
+    <b>return await</b> go.spawn(path.read_bytes)</code></pre>
+      <p>In our <a href="benchmarks.html#blocking">HTTP test</a>, four handlers blocked all four async workers for 50 ms. An unrelated request took 52.43 ms at the median. When we moved the same calls to the blocking pool, it took 0.24 ms.</p>
+      <p id="api">By default, <code>go.run(main)</code> uses up to four async workers. The blocking pool can grow to one thread per available CPU. See how to <a href="api.html#run">set the thread counts</a>, <a href="api.html#offload">wrap a synchronous callback</a> or <a href="api.html#for-each">limit concurrent calls</a>.</p>
       <footer><a href="#top">Back to top</a><a href="api.html">API reference →</a></footer>
     </main>
   </div>

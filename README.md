@@ -1,8 +1,12 @@
 # Goroutines for Python
 
-[Getting started](https://h0rv.github.io/python-goroutines/) · [Benchmarks](https://h0rv.github.io/python-goroutines/benchmarks.html) · [API](#api)
+[Getting started](https://horv.co/python-goroutines/) · [Benchmarks](https://horv.co/python-goroutines/benchmarks.html) · [API](#api)
 
-`goroutines` is an experimental, typed concurrency library for free-threaded Python, built on [TonIO](https://github.com/gi0baro/tonio). TonIO handles scheduling and I/O. The Python API adds channels, task groups and a launcher for both async and synchronous functions.
+**Free-threaded CPython only.** Use Python 3.14t or 3.15t with the GIL disabled. Regular CPython cannot run `goroutines`.
+
+In asyncio, one blocking call on the event loop thread can delay every request on that loop. `goroutines` keeps application code off the main I/O thread. [TonIO](https://github.com/gi0baro/tonio) checks for ready sockets and timers on the main thread. Separate worker threads run your async functions, including `main()`. With the GIL disabled, those workers can run Python code in parallel on different CPU cores.
+
+`goroutines` is an experimental, typed library. Pass a synchronous function to `go.spawn` and a thread in the blocking pool runs it. Awaiting the result leaves the async worker free to handle other jobs.
 
 ```python
 import goroutines as go
@@ -18,15 +22,39 @@ go.run(main)
 
 ## Install
 
-With uv, Rust and Cargo installed, run this in your project:
+With uv, Rust and Cargo installed, run this in a project that uses free-threaded Python:
 
 ```sh
 uv add git+https://github.com/h0rv/python-goroutines.git
 ```
 
-Use CPython 3.14t or 3.15t with the GIL disabled. The only runtime dependency is a [pinned TonIO fork](https://github.com/h0rv/tonio/tree/846d814e584307247f022cc481ee71de2545aecc) for channel selection, joined cancellation and worker detection. Both the fork and upstream report version 0.10.7.
+Check that this prints `False`:
+
+```sh
+uv run python -c "import sys; print(sys._is_gil_enabled())"
+```
+
+The only runtime dependency is a [pinned TonIO fork](https://github.com/h0rv/tonio/tree/846d814e584307247f022cc481ee71de2545aecc) for channel selection, joined cancellation and worker detection. Both the fork and upstream report version 0.10.7.
 
 To run the [audio pipeline](examples/pipeline.py) from a checkout, use `uv sync --locked` and `uv run examples/pipeline.py`. Run the tests with `uv run pytest -q`.
+
+## Keep blocking calls off async workers
+
+A blocking call inside `async def` stops that worker. The main thread can still notice incoming requests, but if all async workers block, none can respond.
+
+For example, `path.read_bytes()` waits for the file on the calling thread. Pass the method itself to `go.spawn` so the blocking pool does the read:
+
+```python
+from pathlib import Path
+
+import goroutines as go
+
+
+async def read_file(path: Path) -> bytes:
+    return await go.spawn(path.read_bytes)
+```
+
+In our [HTTP test](https://horv.co/python-goroutines/benchmarks.html#blocking), four handlers blocked all four async workers for 50 ms. An unrelated request took 52.43 ms at the median. When we moved the same calls to the blocking pool, it took 0.24 ms.
 
 ## One producer, one consumer
 
@@ -117,9 +145,9 @@ This is not a replacement for an ASGI server. An ordinary Uvicorn worker runs as
 
 ## Limits
 
-A blocking call buried in `async def` still stalls its worker. Sync jobs use bounded OS threads, not unlimited green stacks. A timeout cannot undo a send or stop an arbitrary system call. Detached jobs may not finish before shutdown. Never hold `threading.Lock` across `await`. There is no asyncio or AnyIO compatibility layer.
+TonIO can move ready jobs between workers but cannot interrupt a running coroutine. A timeout cannot undo a send or stop an arbitrary system call. Detached jobs may not finish before shutdown. Never hold `threading.Lock` across `await`. There is no asyncio or AnyIO compatibility layer.
 
-The main thread polls for I/O. TonIO can move ready jobs between workers but cannot interrupt a running coroutine. Pass long synchronous work to `go.spawn` instead of calling it inside an async function. Use `go.for_each` for large streams so you don't start a job for every item at once. The caller owns the input stream and must close it if iteration stops early.
+Use `go.for_each` for large streams so you don't start a job for every item at once. The caller owns the input stream and must close it if iteration stops early.
 
 A direct nested `go.select` owns its cases even if it loses before starting. An arbitrary coroutine that wraps a selection must manage its own resources. Create its child jobs inside the coroutine so cancellation before its first instruction does not leave them running.
 
