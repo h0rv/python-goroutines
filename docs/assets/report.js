@@ -53,7 +53,7 @@ function drawBars(chart, rows, col, max, compact = false) {
   }
 }
 
-const launch = ['batch', 'stock', 'bulk', 'scope', 'group'].map(rowById);
+const launch = Array.from(tableById('times').tBodies[0].rows).sort((a, b) => ms(a, 1) - ms(b, 1));
 drawBars(byId('launch'), launch, 1, Math.max(...launch.map((row) => ms(row, 1))));
 const saved = 100 * (1 - ms(rowById('batch'), 1) / ms(rowById('group'), 1));
 byId('saving').textContent = `${Math.round(saved)}% less time than WaitGroup.`;
@@ -237,4 +237,6 @@ function showMode(index) {
 choices('modes', showMode);
 showMode(1);
 byId('modes').parentElement?.removeAttribute('hidden');
-for (const details of document.querySelectorAll('details')) details.open = false;
+for (const details of document.querySelectorAll('main details')) {
+  if (details instanceof HTMLDetailsElement) details.open = false;
+}

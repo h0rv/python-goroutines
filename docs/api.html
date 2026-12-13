@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API reference · goroutines</title>
+  <meta name="description" content="Start jobs, limit concurrency and handle errors with goroutines for free-threaded Python.">
+  <link rel="canonical" href="https://horv.co/python-goroutines/api.html">
+  <link rel="icon" href="assets/mark.svg">
+  <link rel="stylesheet" href="assets/pico.min.css">
+  <link rel="stylesheet" href="assets/library.css">
+  <script defer src="assets/guide.js"></script>
+</head>
+<body id="top">
+  <a class="sr" href="#content">Skip to content</a>
+  <header>
+    <a class="brand" href="index.html"><img src="assets/mark.svg" width="32" height="28" alt="">goroutines</a>
+    <a href="https://github.com/h0rv/python-goroutines">GitHub</a>
+  </header>
+  <div class="layout">
+    <details open class="menu">
+      <summary>Documentation menu</summary>
+      <nav aria-label="Documentation">
+        <a href="index.html">Get started</a>
+        <a href="#top" aria-current="page">API reference</a>
+        <div class="sub">
+          <a href="#run">Run a program</a>
+          <a href="#spawn">Start a job</a>
+          <a href="#channels">Channels</a>
+          <a href="#select">Timeouts and selection</a>
+          <a href="#groups">Task groups</a>
+          <a href="#for-each">Limit concurrency</a>
+          <a href="#offload">Sync callbacks</a>
+        </div>
+        <a href="#limits">Runtime limits</a>
+        <a href="benchmarks.html">Benchmarks</a>
+      </nav>
+    </details>
+    <main id="content">
+      <h1>API reference</h1>
+      <p>Use <code>import goroutines as go</code>. The examples below use version 0.1.0 and the <a href="https://github.com/h0rv/tonio/tree/846d814e584307247f022cc481ee71de2545aecc">pinned TonIO fork</a>.</p>
+
+      <h2 id="run">Run a program</h2>
+      <pre><code>go.run(main, threads=None, blocking_threads=None, context=False)</code></pre>
+      <p>Pass an async function, not <code>main()</code>. Call <code>go.run</code> once per process on the main thread. It returns the result of <code>main</code> or raises its exception.</p>
+      <p>Use <code>threads</code> for coroutine workers and <code>blocking_threads</code> for synchronous work. Both counts must be positive. See the <a href="index.html#workers">defaults</a>.</p>
+      <p>Set <code>context=True</code> if you use <code>ContextVar</code> for request data. Start a separate job for each request so changes to its context stay local to the job.</p>
+
+      <h2 id="spawn">Start a job</h2>
+      <pre><code>job = go.spawn(sum, range(100))
+result = <b>await</b> job</code></pre>
+      <p><code>go.spawn(fn, *args, **kwargs)</code> starts a job immediately and returns a <code>Handle[T]</code>. Await the handle once to receive a value of type <code>T</code>. A second attempt raises <code>RuntimeError</code>.</p>
+      <p>You can also pass a coroutine directly. For synchronous work, pass the function and its arguments separately. With <code>go.spawn(fn())</code>, Python calls <code>fn</code> before it calls <code>spawn</code>.</p>
+      <p><code>go.detach</code> takes the same arguments but returns no handle. The program can exit before the job finishes. Use a group if the work must finish.</p>
+
+      <h2 id="channels">Channels</h2>
+      <p><code>go.Chan[T](size)</code> holds values of type <code>T</code>. Use a positive size to limit the buffer. Unlike Go, a size of zero means the buffer has no limit. Zero is the default.</p>
+      <ul>
+        <li><code>await ch.send(item)</code> waits for space.</li>
+        <li><code>ch.try_send(item)</code> returns <code>False</code> immediately if the buffer is full. Otherwise it sends the item and returns <code>True</code>.</li>
+        <li><code>await ch.recv()</code> waits for the next value.</li>
+        <li><code>ch.close()</code> stops new sends. Readers can still take buffered values.</li>
+      </ul>
+      <p>Both send methods raise <code>go.ChannelClosed</code> after close. When the buffer empties, <code>recv()</code> raises the same error and <code>async for</code> ends normally. See the <a href="index.html#channel">producer example</a>.</p>
+
+      <h2 id="select">Timeouts and selection</h2>
+      <pre><code>index, item = <b>await</b> go.select(
+    urgent.recv(), normal.recv(), timeout=0.5
+)</code></pre>
+      <p>The index starts at zero. Pass <code>recv()</code> directly so the losing receive leaves its message in the channel. If no case wins within half a second, this example raises <code>TimeoutError</code>.</p>
+      <p>You can pass handles and coroutines too. The selection takes ownership of them. It cancels unfinished jobs and waits for cleanup, so it can return after the deadline. A timeout cannot undo work that already happened.</p>
+
+      <h2 id="groups">Task groups</h2>
+      <p>Use <code>go.ErrGroup</code> when one failure makes the remaining work unnecessary. The group cancels the other jobs at suspension points and raises the first error when you leave the block.</p>
+      <figure>
+        <figcaption>check.py</figcaption>
+        <pre><code><b>import</b> goroutines <b>as</b> go
+
+
+<b>async def</b> <em>check</em>(n: int) -&gt; None:
+    <b>if</b> n &lt; 0:
+        <b>raise</b> ValueError(n)
+
+
+<b>async def</b> <em>main</em>() -&gt; None:
+    <b>try</b>:
+        <b>async with</b> go.ErrGroup() <b>as</b> group:
+            <b>for</b> n <b>in</b> (1, -2, 3):
+                group.go(check, n)
+    <b>except</b> ValueError <b>as</b> error:
+        print(<i>"Invalid value:"</i>, error)
+
+
+go.run(main)</code></pre>
+      </figure>
+      <p>Use <code>go.WaitGroup</code> with the same syntax to let the other jobs finish. It reports their errors together.</p>
+      <p>For a fixed set of awaitables, <code>await go.batch(*jobs)</code> waits for all jobs and groups ordinary exceptions. It discards results. Cancelling the wait leaves the jobs running.</p>
+
+      <h2 id="for-each">Limit concurrency</h2>
+      <pre><code><b>await</b> go.for_each(paths, process_file, limit=8)</code></pre>
+      <p>Run up to eight calls at once and queue up to eight more items. The input can be an iterable or an async iterable. You can pass a synchronous or async function. Results are discarded.</p>
+      <p>Processing stops on the first error. If you own an input stream, close it even when iteration stops early.</p>
+
+      <h2 id="offload">Sync callbacks</h2>
+      <p>Use <code>@go.offload</code> when a caller expects an async function. The synchronous function runs on the blocking pool when you await it.</p>
+      <pre><code><b>from</b> pathlib <b>import</b> Path
+
+
+<em>@go.offload</em>
+<b>def</b> <em>read_text</em>(path: Path) -&gt; str:
+    <b>return</b> path.read_text(encoding=<i>"utf-8"</i>)</code></pre>
+      <p>For existing sync callbacks in Starlette 1.10.0 and FastAPI 0.168.0, see the <a href="https://github.com/h0rv/python-goroutines#http-callbacks">optional framework patch</a>. It affects the whole process. Importing the library does not activate it.</p>
+
+      <h2 id="limits">Runtime limits</h2>
+      <p>TonIO can move ready jobs between workers. It cannot interrupt a running Python function. A cancelled job cannot stop a system call already running on the blocking pool.</p>
+      <p>Never hold a thread lock across an <code>await</code>. Only use <code>go.block_on(coro)</code> from an external Python thread while <code>go.run</code> is active. It raises <code>RuntimeError</code> on the main thread or a worker.</p>
+      <p>There is no asyncio or AnyIO event loop. An ordinary Uvicorn worker cannot run this code directly.</p>
+      <footer><a href="#top">Back to top</a><a href="benchmarks.html">Benchmarks →</a></footer>
+    </main>
+  </div>
+</body>
+</html>

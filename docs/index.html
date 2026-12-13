@@ -1,133 +1,110 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Goroutines for Python · Built on TonIO</title>
-  <meta name="description" content="Run concurrent Python functions with typed handles, channels and task groups. Built on TonIO for free-threaded CPython.">
+  <title>Goroutines for Python</title>
+  <meta name="description" content="Run functions in parallel on free-threaded Python. Install goroutines, start jobs and send values through typed channels.">
+  <link rel="canonical" href="https://horv.co/python-goroutines/">
+  <link rel="icon" href="assets/mark.svg">
   <link rel="stylesheet" href="assets/pico.min.css">
-  <link rel="stylesheet" href="assets/report.css">
   <link rel="stylesheet" href="assets/library.css">
+  <script defer src="assets/guide.js"></script>
 </head>
 <body id="top">
-  <header class="wrap mast">
-    <a class="brand" href="#top">goroutines</a>
-    <nav aria-label="Sections"><a href="#install">Install</a><a href="#api">API</a><a href="#workers">Workers</a><a href="benchmarks.html">Benchmarks</a></nav>
-    <a class="fork" href="https://github.com/h0rv/python-goroutines">GitHub <span aria-hidden="true">↗</span></a>
+  <a class="sr" href="#content">Skip to content</a>
+  <header>
+    <a class="brand" href="index.html"><img src="assets/mark.svg" width="32" height="28" alt="">goroutines</a>
+    <a href="https://github.com/h0rv/python-goroutines">GitHub</a>
   </header>
-  <main class="wrap">
-    <div class="hero">
-      <div>
-        <p class="eyebrow">Built on <a href="https://github.com/gi0baro/tonio">TonIO</a></p>
-        <h1>Goroutines<br>for Python</h1>
-        <p class="intro">Run Python functions in parallel with <a href="https://go.dev/tour/concurrency/1">goroutines</a>. Await a result or pass messages through typed channels.</p>
-        <div class="actions"><a role="button" href="#install">Get started</a><a href="#api">Choose an API ↓</a></div>
-        <p class="requirement">Experimental · Free-threaded CPython 3.14t or 3.15t</p>
-      </div>
-      <fieldset class="editor">
-        <legend class="sr">Runnable Python examples</legend>
-        <input name="example" type="radio" id="spawn" checked><label for="spawn">Spawn</label>
-        <input name="example" type="radio" id="channel"><label for="channel">Channel</label>
-        <input name="example" type="radio" id="batch"><label for="batch">Batch</label>
-        <div class="snippet example-spawn">
-          <pre><code><b>import</b> goroutines <b>as</b> go
+  <div class="layout">
+    <details open class="menu">
+      <summary>Documentation menu</summary>
+      <nav aria-label="Documentation">
+        <a href="#top" aria-current="page">Get started</a>
+        <div class="sub">
+          <a href="#install">Install</a>
+          <a href="#spawn">Run two jobs</a>
+          <a href="#channel">Send values</a>
+          <a href="#workers">Choose workers</a>
+        </div>
+        <a href="api.html">API reference</a>
+        <a href="api.html#limits">Runtime limits</a>
+        <a href="benchmarks.html">Benchmarks</a>
+      </nav>
+    </details>
+    <main id="content">
+      <h1>Goroutines for Python</h1>
+      <p>Run Python functions in parallel. Await a job for its result or use a channel to pass values between jobs.</p>
+      <p>This is an experimental library for free-threaded CPython. <a href="https://github.com/gi0baro/tonio">TonIO</a> schedules the jobs and handles I/O.</p>
 
-<b>def</b> <em>subtotal</em>(start: int) -> int:
+      <h2 id="install">Install</h2>
+      <p>Use Python 3.14t or 3.15t with the GIL disabled. Install <a href="https://docs.astral.sh/uv/">uv</a> and <a href="https://rustup.rs/">Rust</a> first. In your project, run:</p>
+      <pre><code><em>uv</em> add git+https://github.com/h0rv/python-goroutines.git</code></pre>
+      <details>
+        <summary>Start a new project instead</summary>
+        <p>In an empty directory, run:</p>
+        <pre><code><em>uv</em> init --bare --python 3.14t
+<em>uv</em> python pin 3.14t
+<em>uv</em> add git+https://github.com/h0rv/python-goroutines.git</code></pre>
+        <p>Check that the following command prints <code>False</code>:</p>
+        <pre><code><em>uv</em> run python -c <i>"import sys; print(sys._is_gil_enabled())"</i></code></pre>
+      </details>
+
+      <h2 id="spawn">Run two jobs</h2>
+      <p>Start both jobs before you wait for either one. Each call to <code>go.spawn</code> returns a handle. Await it once to get the result.</p>
+      <figure>
+        <figcaption>main.py</figcaption>
+        <pre><code><b>import</b> goroutines <b>as</b> go
+
+
+<b>def</b> <em>subtotal</em>(start: int) -&gt; int:
     <b>return</b> sum(range(start, start + 500))
 
-<b>async def</b> <em>main</em>() -> <b>None</b>:
-    a = go.spawn(subtotal, 0)
-    b = go.spawn(subtotal, 500)
-    print(<b>await</b> a + <b>await</b> b)
+
+<b>async def</b> <em>main</em>() -&gt; None:
+    first = go.spawn(subtotal, 0)
+    second = go.spawn(subtotal, 500)
+    print(<b>await</b> first + <b>await</b> second)
+
 
 go.run(main)</code></pre>
-          <samp>499500</samp>
-        </div>
-        <div class="snippet example-channel">
-          <pre><code><b>import</b> goroutines <b>as</b> go
-
-<b>async def</b> <em>main</em>() -> <b>None</b>:
-    ch = go.Chan[str](1)
-    sent = go.spawn(ch.send, <i>"hello"</i>)
-    print(<b>await</b> ch.recv())
-    <b>await</b> sent
-
-go.run(main)</code></pre>
-          <samp>hello</samp>
-        </div>
-        <div class="snippet example-batch">
-          <pre><code><b>import</b> goroutines <b>as</b> go
-
-<b>async def</b> <em>main</em>() -> <b>None</b>:
-    ch = go.Chan[int](2)
-    <b>await</b> go.batch(ch.send(2), ch.send(3))
-    print(<b>await</b> ch.recv() + <b>await</b> ch.recv())
-
-go.run(main)</code></pre>
-          <samp>5</samp>
-        </div>
-      </fieldset>
-    </div>
-
-    <section id="install" class="split">
-      <div><h2>Install</h2><p>Use a free-threaded Python project with <a href="https://docs.astral.sh/uv/">uv</a> and <a href="https://rustup.rs/">Rust</a> installed.</p></div>
-      <pre><code>uv add git+https://github.com/h0rv/python-goroutines.git</code></pre>
-    </section>
-
-    <section id="api">
-      <h2>Choosing an API</h2>
-      <p class="lead">Start with <code>go.spawn</code>. It returns a typed handle you can await once.</p>
-      <div class="guide">
-        <div><code>go.spawn(fn, *args)</code><p>Run an async function on a coroutine worker or a regular function in the blocking pool.</p></div>
-        <div><code>await go.batch(*jobs)</code><p>Run a fixed set of awaitables and discard their results. Failures arrive together. Cancelling the wait leaves the jobs running.</p></div>
-        <div><code>go.ErrGroup()</code><p>If a job fails, cancel the others at their next suspension and raise the first error.</p></div>
-        <div><code>go.WaitGroup()</code><p>Add jobs as you go. Wait for every child and report failures together.</p></div>
-        <div><code>go.Chan[T](size)</code><p>Pass values between jobs. Use a positive size to limit the buffer. Zero means unbounded.</p></div>
-        <div><code>await go.select(...)</code><p>Wait for the first result. Pass <code>ch.recv()</code> directly so only the winning receive consumes a message.</p></div>
-      </div>
-      <p>For large inputs, use <code>await go.for_each(items, fn, limit=8)</code> to run up to eight calls at once. Use <code>@go.offload</code> when an async callback needs to run a synchronous function. See the <a href="https://github.com/h0rv/python-goroutines#api">full API</a>.</p>
-      <details><summary>Example: cancel sibling jobs on failure</summary><pre><code>import goroutines as go
-
-async def check(n: int) -> None:
-    if n &lt; 0:
-        raise ValueError(n)
-
-async def main() -> None:
-    async with go.ErrGroup() as group:
-        for n in (1, -2, 3):
-            group.go(check, n)
-
-go.run(main)  # Raises ValueError(-2)</code></pre></details>
-    </section>
-
-    <section id="workers">
-      <div class="split">
-        <div><h2>Worker settings</h2><p>Start with <code>go.run(main)</code>. TonIO polls for I/O on the main thread. By default, up to four workers run coroutines. The blocking pool can grow to one thread per available CPU.</p></div>
-        <div class="settings"><pre><code>go.run(main, threads=4, blocking_threads=8)</code></pre><p>For small tasks, try fewer workers. For CPU work, measure before adding threads.</p></div>
-      </div>
-      <div class="split offload">
-        <div><h3>Keep blocking calls off async workers</h3><p>In our local HTTP test, four handlers slept for 50 ms. Passing the function to <code>go.spawn</code> kept workers free to answer another request.</p></div>
-        <figure>
-          <figcaption>Median response time for the other request</figcaption>
-          <div><code>time.sleep(0.05)</code><strong>52.43 ms</strong></div>
-          <span class="meter"></span>
-          <div><code>await go.spawn(time.sleep, 0.05)</code><strong>0.24 ms</strong></div>
-          <span class="meter fast"></span>
-        </figure>
-      </div>
-    </section>
-
-    <section class="split performance">
-      <div><h2>Task capacity</h2><p>With 6 GiB for the Python process, <code>go.spawn</code> held 1.4 million more waiting tasks than <code>asyncio.create_task</code>. Both kept one result handle per job. Each task waited on its own event.</p>
-        <a href="benchmarks.html#scale">See the capacity tests ↗</a></div>
-      <figure>
-        <figcaption>Waiting tasks below 6 GiB of process memory · CPython 3.15t</figcaption>
-        <div class="bar ours"><span>go.spawn</span><span class="track"><i style="width:100%"></i></span><span class="value">4.20 M</span></div>
-        <div class="bar"><span>TonIO spawn</span><span class="track"><i style="width:78.57%"></i></span><span class="value">3.30 M</span></div>
-        <div class="bar asyncio"><span>create_task</span><span class="track"><i style="width:66.67%"></i></span><span class="value">2.80 M</span></div>
       </figure>
-    </section>
-  </main>
-  <footer class="wrap"><strong>goroutines</strong><a href="https://github.com/h0rv/python-goroutines">GitHub</a><a href="benchmarks.html">Benchmarks</a><a href="#top">Back to top ↑</a></footer>
+      <pre><code><em>uv</em> run main.py</code></pre>
+      <p>You should see <samp>499500</samp>. If a function raises an exception, you get it when you await the handle.</p>
+
+      <h2 id="channel">Send values</h2>
+      <p>Use a channel when a job produces more than one value. Replace <code>main.py</code> with this example and run it again.</p>
+      <figure>
+        <figcaption>main.py</figcaption>
+        <pre><code><b>import</b> goroutines <b>as</b> go
+
+
+<b>async def</b> <em>main</em>() -&gt; None:
+    squares = go.Chan[int](2)
+
+    <b>async def</b> <em>produce</em>() -&gt; None:
+        <b>async with</b> squares:
+            <b>for</b> n <b>in</b> range(5):
+                <b>await</b> squares.send(n * n)
+
+    job = go.spawn(produce)
+    <b>async for</b> square <b>in</b> squares:
+        print(square)
+    <b>await</b> job
+
+
+go.run(main)</code></pre>
+      </figure>
+      <p>The program prints <samp>0</samp>, <samp>1</samp>, <samp>4</samp>, <samp>9</samp> and <samp>16</samp>. The channel holds two values. If both slots are full, the producer waits until you read one.</p>
+      <p>The producer closes the channel when it leaves <code>async with</code>. The loop reads any remaining values before it ends.</p>
+
+      <h2 id="workers">Choose workers</h2>
+      <p>Start with <code>go.run(main)</code>. TonIO checks for I/O on the main thread. By default, up to four workers run async functions. A separate pool runs synchronous functions and can grow to one thread per available CPU.</p>
+      <p>A blocking call inside an async function stops its worker. Use <code>await go.spawn(fn, arg)</code> for a synchronous function that might block. For a large input, <a href="api.html#for-each">limit how many calls run at once</a>.</p>
+      <p id="api">See the <a href="api.html">API reference</a> for task groups, timeouts and cancellation. The <a href="benchmarks.html#blocking">worker tests</a> show what happens when all workers block.</p>
+      <footer><a href="#top">Back to top</a><a href="api.html">API reference →</a></footer>
+    </main>
+  </div>
 </body>
 </html>
