@@ -1,0 +1,126 @@
+# Goroutines for Python
+
+[Getting started](https://h0rv.github.io/python-goroutines/) · [Benchmarks](https://h0rv.github.io/python-goroutines/benchmarks.html) · [API](#api)
+
+`goroutines` is an experimental, typed concurrency library for free-threaded Python, built on [TonIO](https://github.com/gi0baro/tonio). TonIO handles scheduling and I/O. The Python API adds channels, task groups and a launcher for both async and synchronous functions.
+
+```python
+import goroutines as go
+
+
+async def main() -> None:
+    job = go.spawn(sum, range(1_000))
+    print(await job)
+
+
+go.run(main)
+```
+
+## Install
+
+With uv, Rust and Cargo installed, run this in your project:
+
+```sh
+uv add git+https://github.com/h0rv/python-goroutines.git
+```
+
+Use CPython 3.14t or 3.15t with the GIL disabled. The only runtime dependency is a [pinned TonIO fork](https://github.com/h0rv/tonio/tree/846d814e584307247f022cc481ee71de2545aecc) for channel selection, joined cancellation and worker detection. Both the fork and upstream report version 0.10.7.
+
+To run the [audio pipeline](examples/pipeline.py) from a checkout, use `uv sync --locked` and `uv run examples/pipeline.py`. Run the tests with `uv run pytest -q`.
+
+## One producer, one consumer
+
+<table><tr><th>Go</th><th>Python</th></tr><tr><td valign="top">
+
+```go
+package main
+
+import "fmt"
+
+func main() {
+    ch := make(chan int, 2)
+    go func() {
+        defer close(ch)
+        for i := range 5 {
+            ch <- i * i
+        }
+    }()
+    for n := range ch {
+        fmt.Println(n)
+    }
+}
+```
+
+</td><td valign="top">
+
+```python
+import goroutines as go
+
+
+async def main() -> None:
+    ch = go.Chan[int](2)
+
+    async def produce() -> None:
+        async with ch:
+            for i in range(5):
+                await ch.send(i * i)
+
+    producer = go.spawn(produce)
+    async for n in ch:
+        print(n)
+    await producer
+
+
+go.run(main)
+```
+
+</td></tr></table>
+
+## API
+
+| Call | Behavior |
+| --- | --- |
+| `go.run(main, threads=None, blocking_threads=None, context=False)` | Call once per process on the main thread with an async function. By default use up to four coroutine workers and one blocking thread per available CPU. Pass `context=True` to isolate request data stored in `ContextVar` and copy it into child jobs. |
+| `@go.offload` | Turn a synchronous function into an async callback. Each call runs on the blocking pool when awaited. The callback keeps its original parameters for frameworks that inspect them. |
+| `job = go.spawn(fn, *args, **kwargs)` | Start an async function or coroutine immediately. Send a plain function to the blocking pool. Await the handle once to get the result or raise the error. `go.detach(...)` skips the join. |
+| `go.Chan[T](size=0)` | Positive sizes limit queued items. Zero means **unbounded**, unlike Go. Use `await ch.send(x)`, `await ch.recv()` and `ch.close()`. Closing lets readers drain the buffer. `async for` ends cleanly. Direct reads after draining and sends after close raise `go.ChannelClosed`. |
+| `ch.try_send(item)` | Send without waiting. Return `True` if accepted or `False` if the buffer is full. A closed channel raises `go.ChannelClosed`. |
+| `await go.for_each(items, fn, limit=8)` | Read an iterable or async iterable. Run up to eight calls at a time and buffer up to eight more items. Discard results and stop on the first error. |
+| `await go.batch(*jobs)` | Start a fixed batch of awaitables using TonIO's `spawn.without_results`. Wait for all and group ordinary failures. Discard return values. Cancelling the wait does not cancel the children. |
+| `async with go.ErrGroup() as group` | Use `group.go(fn, *args)` inside the block. A failed child cancels siblings at suspension points. The first error propagates on exit. |
+| `async with go.WaitGroup() as group` | Same launch syntax. Wait for every child and report failures as a group. |
+| `index, value = await go.select(a.recv(), b.recv(), timeout=0.5)` | Race direct receives, coroutines or handles. Cancel unfinished losers. Raise `TimeoutError` if the deadline expires. Pass receives directly so a losing receive cannot consume a message. |
+| `go.block_on(coro)` | Only for an external Python thread during `go.run`. Calling it from a worker or coroutine raises `RuntimeError`. |
+
+Use `import goroutines as go` for the full API. If you only need the launcher, `from goroutines import go` gives you `go(fn, ...)` and `go.detach(...)`.
+
+## HTTP callbacks
+
+For an ASGI app running on TonIO, use `async def` for routes that await goroutines. If a route needs a synchronous function, decorate the function with `@go.offload` before registering it with Starlette or FastAPI. The same approach works for simple synchronous FastAPI dependencies. Use `go.run(main, context=True)` and a separate task for each request if you store request data in context variables.
+
+For existing sync handlers, the optional `goroutines_monkey` module redirects calls from Starlette 1.10.0 and FastAPI 0.168.0 to the blocking pool. Importing the library never activates it. Prefer `@go.offload` when you control the code.
+
+```python
+from goroutines_monkey import patched
+
+with patched():
+    go.run(main, context=True)
+```
+
+The patch affects the whole process. Construct the app inside `main`, stop serving before leaving the block and do not reuse the app afterward. For raw TonIO use the same `patched()` block and `tonio.colored.run(main(), context=True)`. To run [examples/asgi](examples/asgi) from a checkout, let uv install the optional packages for that command. Replace `goroutines` with `tonio` to try the same example on raw TonIO.
+
+```sh
+uv run --with fastapi==0.168.0 --with starlette==1.10.0 python examples/asgi goroutines
+```
+
+This is not a replacement for an ASGI server. An ordinary Uvicorn worker runs asyncio, not TonIO. Middleware, streaming and dependencies that call AnyIO may still need another runtime.
+
+## Limits
+
+A blocking call buried in `async def` still stalls its worker. Sync jobs use bounded OS threads, not unlimited green stacks. A timeout cannot undo a send or stop an arbitrary system call. Detached jobs may not finish before shutdown. Never hold `threading.Lock` across `await`. There is no asyncio or AnyIO compatibility layer.
+
+The main thread polls for I/O. TonIO can move ready jobs between workers but cannot interrupt a running coroutine. Pass long synchronous work to `go.spawn` instead of calling it inside an async function. Use `go.for_each` for large streams so you don't start a job for every item at once. The caller owns the input stream and must close it if iteration stops early.
+
+A direct nested `go.select` owns its cases even if it loses before starting. An arbitrary coroutine that wraps a selection must manage its own resources. Create its child jobs inside the coroutine so cancellation before its first instruction does not leave them running.
+
+[Giovanni Barillari's talk about TonIO](https://www.youtube.com/watch?v=3GwyadhJZBQ) inspired this project.

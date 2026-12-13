@@ -1,0 +1,36 @@
+[project]
+name = "goroutines"
+version = "0.1.0"
+description = "Typed goroutines and channels for free-threaded Python, built on TonIO"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "tonio @ git+https://github.com/h0rv/tonio.git@846d814e584307247f022cc481ee71de2545aecc",
+]
+
+[project.urls]
+Documentation = "https://h0rv.github.io/python-goroutines/"
+Repository = "https://github.com/h0rv/python-goroutines"
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = ["goroutines", "goroutines_monkey"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+]
+
+profile = ["py-spy==0.4.4"]
+
+[tool.ty.src]
+# Check these benchmarks in their own environments with their optional dependencies.
+exclude = ["bench/greenlets.py", "bench/fanout/threads.py", "bench/fortunes/pg.py", "bench/fortunes/workload.py"]
+
+[tool.ruff.lint]
+select = ["ANN", "E", "F", "I", "UP", "B", "SIM", "RUF"]
