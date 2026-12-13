@@ -54,7 +54,7 @@ async def read_file(path: Path) -> bytes:
     return await go.spawn(path.read_bytes)
 ```
 
-In our [HTTP test](https://horv.co/python-goroutines/benchmarks.html#blocking), four handlers blocked all four async workers for 50 ms. An unrelated request took 52.43 ms at the median. When we moved the same calls to the blocking pool, it took 0.24 ms.
+We sent [four slow requests and one fast request](https://horv.co/python-goroutines/benchmarks.html#blocking) to a server with four async workers. We timed only the fast request. It took 52.43 ms at the median when the slow calls occupied all four workers. When we moved those calls to the blocking pool, it took 0.24 ms. The slow calls still took 50 ms each.
 
 ## One producer, one consumer
 

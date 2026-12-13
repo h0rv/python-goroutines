@@ -9,9 +9,9 @@
   <link rel="icon" href="assets/mark.svg">
   <link rel="stylesheet" href="assets/pico.min.css">
   <link rel="stylesheet" href="assets/library.css">
-  <link rel="stylesheet" href="assets/report.css?v=3">
+  <link rel="stylesheet" href="assets/report.css?v=4">
   <script defer src="assets/guide.js"></script>
-  <script defer src="assets/report.js?v=3"></script>
+  <script defer src="assets/report.js?v=4"></script>
 </head>
 <body id="top">
   <a class="sr" href="#content">Skip to content</a>
@@ -136,26 +136,29 @@
         <p>We ran each server once. TonIO ran four workers, asyncio and uvloop ran one loop each, and Go used <code>GOMAXPROCS=4</code>. We capped each server at 65,536 file descriptors.</p>
       </details>
 
-      <h2 id="blocking">Blocking calls</h2>
-      <p>TonIO checks for I/O on the main thread. A separate worker must run the handler. We measured how long an unrelated HTTP request took while other handlers called <code>time.sleep(0.05)</code> to simulate blocking work.</p>
-      <p>With one of four workers blocked, the median response time was 0.25 ms. With all four blocked, it was 52.43 ms. When we moved the same calls to the blocking pool with <code>await go.spawn(time.sleep, 0.05)</code>, it was 0.24 ms.</p>
-      <p>These are response times, not measurements of how long the main thread took to notice the request. See <a href="index.html#workers">how to handle blocking calls</a>.</p>
+      <h2 id="blocking">Does a fast request have to wait?</h2>
+      <p>Our server had four async workers. We sent four requests to <code>/slow</code>. Each handler called a function named <code>slow</code> that slept for 50 ms. Once all four calls had started, we sent a fifth request to <code>/</code>. It only had to return <code>ok</code>.</p>
+      <p>We timed <strong>only the fifth request</strong>. Its median response time was 52.43 ms when the handlers called <code>slow()</code> directly and 0.24 ms with <code>await go.spawn(slow)</code>. The slow calls still took 50 ms each.</p>
       <div id="experiment" hidden>
-        <div class="options" id="modes" role="group" aria-label="Where handlers sleep">
-          <button aria-pressed="false">1 blocked</button><button aria-pressed="true">4 blocked</button><button aria-pressed="false">4 offloaded</button>
+        <div class="options" id="modes" role="group" aria-label="How each slow handler calls the function">
+          <button aria-pressed="true">slow()</button><button aria-pressed="false">await go.spawn(slow)</button>
         </div>
-        <div class="pools" aria-live="polite">
-          <div>Async workers <span id="workers"></span></div>
-          <div>Blocking pool <span id="pool"></span></div>
-          <div>Median latency <output id="duration"></output></div>
+        <div aria-live="polite">
+          <div class="pools">
+            <div>Async workers <span id="workers"></span></div>
+            <div>Blocking pool <span id="pool"></span></div>
+            <div>Fast request <output id="duration"></output></div>
+          </div>
+          <p id="explanation"></p>
         </div>
       </div>
+      <p>The main thread watches sockets in both cases. It never runs the handler for <code>/</code>. That takes a free async worker. See the <a href="index.html#workers">file read example</a>.</p>
       <details open>
         <summary>HTTP measurements</summary>
-        <p>We timed 15 requests per case. In the first case, only one handler slept. The other three workers could still respond.</p>
+        <p>We used four async workers and a separate pool of four threads for blocking calls. We repeated each test 15 times. As a check, we also tried one direct call to <code>slow()</code> instead of four. That left three workers free.</p>
         <div class="overflow-auto"><table id="http">
-          <caption>Median response time in milliseconds</caption>
-          <thead><tr><th>Server</th><th>1 blocked</th><th>4 blocked</th><th>4 offloaded</th></tr></thead>
+          <caption>Median response time for the fast request in milliseconds</caption>
+          <thead><tr><th>Server</th><th>1 direct call</th><th>4 direct calls</th><th>4 calls in the pool</th></tr></thead>
           <tbody>
             <tr><th>Stock TonIO</th><td>0.29</td><td>53.17</td><td>0.26</td></tr>
             <tr><th>TonIO fork</th><td>0.54</td><td>52.40</td><td>0.21</td></tr>

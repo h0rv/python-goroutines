@@ -111,7 +111,7 @@ go.run(main)</code></pre>
 
 <b>async def</b> <em>read_file</em>(path: Path) -&gt; bytes:
     <b>return await</b> go.spawn(path.read_bytes)</code></pre>
-      <p>In our <a href="benchmarks.html#blocking">HTTP test</a>, four handlers blocked all four async workers for 50 ms. An unrelated request took 52.43 ms at the median. When we moved the same calls to the blocking pool, it took 0.24 ms.</p>
+      <p>We tested this with <a href="benchmarks.html#blocking">four slow requests and one fast request</a>. When we moved the slow calls to the blocking pool, the median response time for the fast request fell from 52.43 ms to 0.24 ms. The slow calls still took 50 ms each.</p>
       <p id="api">By default, <code>go.run(main)</code> uses up to four async workers. The blocking pool can grow to one thread per available CPU. See how to <a href="api.html#run">set the thread counts</a>, <a href="api.html#offload">wrap a synchronous callback</a> or <a href="api.html#for-each">limit concurrent calls</a>.</p>
       <footer><a href="#top">Back to top</a><a href="api.html">API reference →</a></footer>
     </main>

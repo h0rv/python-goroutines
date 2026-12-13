@@ -137,9 +137,14 @@ function showPool(id, busy) {
   }
 }
 choices('modes', (index) => {
-  showPool('workers', [1, 4, 0][index]);
-  showPool('pool', index === 2 ? 4 : 0);
-  byId('duration').textContent = `${tableById('http').tBodies[0].rows[2].cells[index + 1].textContent} ms`;
+  const direct = index === 0;
+  showPool('workers', direct ? 4 : 0);
+  showPool('pool', direct ? 0 : 4);
+  const row = tableById('http').tBodies[0].rows[2];
+  byId('duration').textContent = `${row.cells[direct ? 2 : 3].textContent} ms`;
+  byId('explanation').textContent = direct
+    ? 'All four async workers are sleeping. The fast request waits for one to wake up.'
+    : 'The four threads in the blocking pool are sleeping. The async workers are free to answer the fast request.';
 });
 byId('experiment').hidden = false;
 for (const details of document.querySelectorAll('main details')) {

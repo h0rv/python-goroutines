@@ -29,6 +29,7 @@ select { max-width: 100%; padding-right: 2.25rem; margin-block: .35rem .75rem; }
 .golang .track i { background: var(--muted); }
 .ours .track i { background: var(--gold); }
 .ours, .ours :is(th,td) { color: var(--gold); }
+#modes button { font-family: var(--mono); }
 .pools { display: grid; gap: .6rem; max-width: 28rem; margin-block: 1rem; }
 .pools > div { display: grid; grid-template-columns: 8rem 1fr; align-items: center; font-size: .88rem; }
 .pools > div > span { display: flex; text-align: center; gap: .2rem; }
@@ -46,6 +47,7 @@ select { max-width: 100%; padding-right: 2.25rem; margin-block: .35rem .75rem; }
   .pools > div { grid-template-columns: 6.6rem 1fr; font-size: .8rem; }
 }
 @container (max-width: 23rem) {
+  .pools > div { grid-template-columns: 1fr; gap: .2rem; }
   .bar:not(#charts .bar) { grid-template-columns: 1fr auto; gap: .15rem; margin-bottom: .6rem; }
   .bar:not(#charts .bar) .track { grid-row: 2; grid-column: 1 / -1; height: .75rem; }
 }
