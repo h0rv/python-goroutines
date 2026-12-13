@@ -1,13 +1,9 @@
 /* Chart widths follow the reading column, not the viewport. */
 main { container-type: inline-size; }
-section { margin: 2.5rem 0; }
-.eyebrow, .units, .legend { color: var(--muted); font: .82rem/1.6 var(--mono); }
-.eyebrow { margin-bottom: .25rem; }
-.eyebrow + h2, .chart h3, .pair h3 { margin-top: 0; }
-.chart h3 { font-size: 1rem; }
-.chart p, .notes, .models p, .latency p, details p { font-size: .92rem; }
-.chart figcaption { font: .86rem/1.5 var(--pico-font-family); margin-bottom: .3rem; }
-main details { margin-block: 1.25rem; }
+main section { margin: 0; }
+.units, .legend { color: var(--muted); font: .88rem/1.6 var(--mono); }
+.pair h3, .multiples h3 { margin-top: 0; }
+.chart figcaption { margin-bottom: .3rem; }
 .overflow-auto { margin-bottom: 1rem; }
 table { font-size: .84rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 th, td { text-align: right; padding: .5rem .65rem; }
@@ -26,19 +22,21 @@ select { width: 100%; padding-right: 2.3rem; margin-bottom: .7rem; }
 .budget label { font-size: .95rem; }
 .budget output { float: right; color: var(--gold); }
 .budget input { width: 100%; }
-#budget-difference, #benchmarks p { margin-top: 1rem; }
+#budget-difference { margin-top: 1rem; }
 .bar, .paired, .reading { display: grid; align-items: center; gap: .45rem; font-size: .81rem; line-height: 1.35; }
 .bar { grid-template-columns: 6.55rem 1fr 3rem; }
 .capacity .bar { grid-template-columns: 6.5rem 1fr 4.75rem; }
 .budget .bar { grid-template-columns: minmax(5rem, 38%) 1fr 3.4rem; }
-#launch .bar, #go-plot .bar, #cpu-probe .bar { grid-template-columns: minmax(6rem, 31%) 1fr 3rem; }
+#launch .bar { grid-template-columns: minmax(8.25rem, 31%) 1fr 3rem; }
+#go-plot .bar, #cpu-probe .bar { grid-template-columns: minmax(6rem, 31%) 1fr 3rem; }
+.bar > :first-child { padding-block: .25rem; }
 .track { display: flex; align-items: center; height: 1.95rem; background: linear-gradient(90deg, var(--line) 1px, transparent 1px) left/25% 100%; border-right: 1px solid var(--line); }
 .track i { display: block; height: .62rem; background: #929cc6; min-width: 1px; }
 .asyncio .track i { background: var(--mint); }
 .uvloop .track i, .reading .track i, .legend span::before { background: var(--pink); }
 .golang .track i { background: var(--muted); }
 .ours .track i, .reading:last-child .track i, .legend span:last-child::before { background: var(--gold); }
-.ours, .ours :is(th,td), #saving { color: var(--gold); }
+.ours, .ours :is(th,td) { color: var(--gold); }
 .value { text-align: right; font: .79rem var(--mono); }
 .legend { font-size: .78rem; gap: .8rem; margin-bottom: .6rem; }
 .legend span::before { content: ''; display: inline-block; height: .6rem; width: .6rem; margin-right: .4rem; }
@@ -56,7 +54,17 @@ select { width: 100%; padding-right: 2.3rem; margin-bottom: .7rem; }
 .pools b, .poller { font: .73rem var(--mono); padding: .55rem 0; background: var(--panel); flex: 1; color: var(--mint); }
 .pools .busy { color: var(--pink); }
 .latency strong { display: block; font-size: 1.8rem; font-variant-numeric: tabular-nums; }
-.examples pre > code { font-size: .8rem; }
+@supports (grid-template-rows: subgrid) {
+  @container (width > 38rem) {
+    .multiples > figure, .capacity > figure {
+      display: grid;
+      grid-template-rows: subgrid;
+      grid-row: span 3;
+      align-items: start;
+    }
+    .capacity > figure { grid-row: span 4; }
+  }
+}
 @container (max-width: 38rem) {
   .pair, .multiples { grid-template-columns: minmax(0, 1fr); }
   .options button { font-size: .78rem; padding: .4rem; }

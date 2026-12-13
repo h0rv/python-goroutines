@@ -40,17 +40,16 @@
   <main id="content">
     <h1>Benchmarks</h1>
     <p>In our local tests, <code>go.spawn</code> used less memory per waiting task than asyncio. Creating those tasks took more CPU time. For short jobs, uvloop finished first.</p>
-    <div>
-      <figure id="benchmarks" class="chart">
-        <h2>10,000 short tasks</h2>
-        <figcaption>4 workers · Median ms · Shorter is faster</figcaption>
-        <div class="chart" id="launch"></div>
-        <p><strong id="saving"></strong> Unlike <a href="#api">WaitGroup</a>, <code>go.batch</code> leaves jobs running if you cancel the wait. See the <a href="#workloads">test setup</a> for differences between runtimes.</p>
+    <section id="benchmarks">
+      <h2>10,000 short tasks</h2>
+      <figure class="chart">
+        <figcaption>4 workers · Median time (ms)</figcaption>
+        <div id="launch"></div>
       </figure>
-    </div>
+      <p><span id="saving"></span>If you cancel the wait, the jobs in a batch keep running. See <a href="api.html#groups">task groups</a> for the difference in behavior and <a href="#workloads">workloads</a> for the test setup.</p>
+    </section>
 
     <section id="scale">
-      <p class="eyebrow">Capacity · Linux arm64 · Python 3.15.3</p>
       <h2>Waiting tasks in an 8 GiB container</h2>
       <p class="lead">With one result handle per job, <code>go.spawn</code> held 50% more tasks than <code>asyncio.create_task</code>. The gap shrinks as each task holds more data. Try adding 10 KiB per task.</p>
       <div class="pair budget" id="budget" hidden>
@@ -64,7 +63,7 @@
         <figure class="chart"><h3 id="projection"></h3><figcaption>Waiting tasks · Longer is more</figcaption><div id="budget-bars"></div><p aria-live="polite" id="budget-difference"></p></figure>
       </div>
       <details open><summary>Measured results and estimate formula</summary>
-        <p>Each task waited on a separate event. We added up to 50,000 at a time. We called <code>go.spawn</code>, the fork's <code>t.spawn</code> and <code>asyncio.create_task</code> once per job. Only <code>go.batch</code> used a single join for a whole batch and discarded results. The groups also track children for cancellation. The chart uses the last checkpoint below 6 GiB of resident memory. We released and joined every job, including the next checkpoint that crossed the budget. The process can briefly use more memory during cleanup.</p>
+        <p>We ran Python 3.15.3 on Linux arm64. Each task waited on a separate event. We added up to 50,000 at a time. We called <code>go.spawn</code>, the fork's <code>t.spawn</code> and <code>asyncio.create_task</code> once per job. Only <code>go.batch</code> used a single join for a whole batch and discarded results. The groups also track children for cancellation. The chart uses the last checkpoint below 6 GiB of resident memory. We released and joined every job, including the next checkpoint that crossed the budget. The process can briefly use more memory during cleanup.</p>
         <div class="overflow-auto"><table id="budget-data"><thead><tr><th>Free-threaded Python</th><th>Base MiB</th><th>Bytes per job at 1M</th><th>Below 6 GiB</th><th>RSS MiB</th></tr></thead><tbody>
           <tr class="ours"><th>go.spawn</th><td>39.64</td><td>1517</td><td>4200000</td><td>6100.45</td></tr>
           <tr class="asyncio"><th>asyncio.create_task</th><td>36.05</td><td>2252</td><td>2800000</td><td>6062.39</td></tr>
@@ -115,7 +114,6 @@
       </details>
     </section>
     <section id="workloads">
-      <p class="eyebrow">Workloads</p>
       <h2>TonIO vs. asyncio and uvloop</h2>
       <p class="lead">TonIO shared uneven work across threads. uvloop finished tiny tasks faster. For balanced CPU work, the order varied between runs.</p>
       <div id="comparison" hidden>
@@ -158,7 +156,6 @@
     </section>
 
     <section id="scheduling">
-      <p class="eyebrow">Scheduling</p>
       <h2>Why uneven work matters</h2>
       <p class="lead">We deliberately sent all 32 expensive jobs to one loop. This tests poor routing, not typical traffic.</p>
       <div class="pair models">
@@ -200,7 +197,6 @@
     </section>
 
     <section id="blocking">
-      <p class="eyebrow">HTTP latency</p>
       <h2>When all four workers block</h2>
       <p class="lead">TonIO detected a byte in 0.08 ms. With every worker busy, the application took 52.8 ms to read it.</p>
       <details open><summary>Socket readiness test</summary>
@@ -218,7 +214,7 @@
             <div>Workers <span id="workers"></span></div>
             <div>Blocking pool <span id="pool"></span></div>
           </div>
-          <div class="latency"><span class="eyebrow">Fast request · goroutines</span><strong id="duration"></strong><p id="reason"></p></div>
+          <div class="latency"><span class="units">Fast request · goroutines</span><strong id="duration"></strong><p id="reason"></p></div>
         </div>
         <div class="pair chart-pair">
           <figure id="offload" class="chart"><h3>Four slow handlers</h3><figcaption>Median ms · Sleep in the handler or in the blocking pool</figcaption></figure>
@@ -251,7 +247,6 @@
     </section>
 
     <section id="api">
-      <p class="eyebrow">API</p>
       <h2>Choose how jobs handle failure</h2>
       <div class="pair examples">
         <div><h3>Finish the batch</h3><pre><code><b>import</b> goroutines <b>as</b> go

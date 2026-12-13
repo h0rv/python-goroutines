@@ -56,7 +56,10 @@ function drawBars(chart, rows, col, max, compact = false) {
 const launch = Array.from(tableById('times').tBodies[0].rows).sort((a, b) => ms(a, 1) - ms(b, 1));
 drawBars(byId('launch'), launch, 1, Math.max(...launch.map((row) => ms(row, 1))));
 const saved = 100 * (1 - ms(rowById('batch'), 1) / ms(rowById('group'), 1));
-byId('saving').textContent = `${Math.round(saved)}% less time than WaitGroup.`;
+byId('saving').append(
+  element('code', '', 'go.batch'), ` took ${Math.round(saved)}% less time than `,
+  element('code', '', 'go.WaitGroup'), '. ',
+);
 
 // Keep scales fixed as readers toggle launch methods and loop layouts.
 /** @type {[number, string][]} */
@@ -84,7 +87,9 @@ function compare() {
       element('figcaption', '', subtitle),
     );
     const max = Math.max(...Array.from(table.tBodies[0].rows, (row) => ms(row, col)));
-    drawBars(chart, rows, col, max, true);
+    const bars = document.createElement('div');
+    drawBars(bars, rows, col, max, true);
+    chart.append(bars);
     charts.append(chart);
   }
   const layout = processes ? 'processes' : 'threads';
