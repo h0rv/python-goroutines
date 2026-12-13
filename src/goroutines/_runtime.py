@@ -2,9 +2,10 @@ import inspect
 import os
 import sys
 from collections.abc import Awaitable, Callable, Coroutine, Generator
+from enum import Enum, auto
 from functools import wraps
-from threading import get_ident, main_thread
-from types import CoroutineType
+from threading import Lock, get_ident, main_thread
+from types import CoroutineType, FunctionType
 from typing import TypeGuard, overload
 
 import tonio.colored as t
@@ -121,17 +122,56 @@ def _dispatch(
     return t.spawn_blocking(fn, *args, **kwargs)
 
 
+class _State(Enum):
+    PENDING = auto()
+    VALUE = auto()
+    JOINED = auto()
+
+
+# Share a fixed number of locks instead of allocating one per parked job.
+# Use identity even for subclasses with a custom hash. Never suspend under a lock.
+_LOCKS = tuple(Lock() for _ in range(256))
+# A job that finished before its first observer needs no private wakeup.
+_READY = t.Event()
+_READY.set()
+
+
+def _lock_for(handle: object) -> Lock:
+    return _LOCKS[object.__hash__(handle) % len(_LOCKS)]
+
+
 class Handle[T](Awaitable[T]):
     """A single join on work already scheduled by go()."""
 
-    __slots__ = ("_checkpoint", "_done", "_outcome")
+    __slots__ = ("_checkpoint", "_event", "_state", "_value")
+
+    _value: T
 
     def __init__(self, work: Awaitable[T]) -> None:
         self._checkpoint = t.Waiter.checkpoint()
-        self._done = t.Event()
-        # Both select and await use _done. No second join for a one-job batch.
-        self._outcome: list[tuple[T] | BaseException] = []
+        self._event: t.Event | None = None
+        self._state: _State | BaseException = _State.PENDING
         t.spawn.without_tracking(self._run(work))
+
+    @property
+    def _done(self) -> t.Event:
+        # The event reference changes at most once. Allocate outside the lock.
+        if (event := self._event) is not None:
+            return event
+        candidate = t.Event()
+        with _lock_for(self):
+            if self._event is None:
+                self._event = candidate
+            return self._event
+
+    def _publish(self, state: _State | BaseException) -> None:
+        with _lock_for(self):
+            self._state = state
+            event = self._event
+            if event is None:
+                self._event = _READY
+                return
+        event.set()
 
     async def _run(self, work: Awaitable[T]) -> None:
         try:
@@ -144,36 +184,38 @@ class Handle[T](Awaitable[T]):
 
                     await _close_unstarted(work)
                 raise
-            # A job can return an exception as a normal value.
-            self._outcome.append((await work,))
+            # Only the producer writes this slot. Even an exception can be data.
+            self._value = await work
         except t.exceptions.CancelledError as exc:
             # Losing select cases need not retain a traceback back to the handle.
-            self._outcome.append(exc.with_traceback(None))
+            self._publish(exc.with_traceback(None))
         except BaseException as exc:
-            self._outcome.append(exc)
+            self._publish(exc)
             # Preserve the runtime's handling of process control exceptions too.
             if not isinstance(exc, Exception):
                 raise
-        finally:
-            self._done.set()
+        else:
+            self._publish(_State.VALUE)
 
-    async def _wait(self) -> T:
+    def __await__(self) -> Generator[object, None, T]:
         try:
-            await self._done.wait()
+            # A fresh TonIO waiter yields itself once. Even a ready handle must
+            # suspend so cancellation can win without consuming its outcome.
+            yield self._done.wait()
         except t.exceptions.CancelledError:
             self._checkpoint.abort()
             raise
-        # One pop claims the result even if two workers try to join.
-        try:
-            outcome = self._outcome.pop()
-        except IndexError:
-            raise RuntimeError("handle already joined") from None
-        if isinstance(outcome, BaseException):
-            raise outcome
-        return outcome[0]
-
-    def __await__(self) -> Generator[object, None, T]:
-        return self._wait().__await__()
+        with _lock_for(self):
+            state = self._state
+            self._state = _State.JOINED
+        if state is _State.JOINED:
+            raise RuntimeError("handle already joined")
+        if isinstance(state, BaseException):
+            raise state
+        # Only the winning consumer may read or release the value.
+        value = self._value
+        del self._value
+        return value
 
 
 async def _discard(work: Awaitable[object]) -> None:
@@ -202,6 +244,11 @@ class _Go:
         *args: object,
         **kwargs: object,
     ) -> Handle[object]:
+        if isinstance(fn, CoroutineType) and not args and not kwargs:
+            return Handle(fn)
+        # Leave partials, marked functions and callable objects to inspect.
+        if type(fn) is FunctionType and fn.__code__.co_flags & inspect.CO_COROUTINE:
+            return Handle(fn(*args, **kwargs) if kwargs else fn(*args))
         return Handle(_dispatch(fn, args, kwargs))
 
     @overload

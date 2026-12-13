@@ -1,6 +1,6 @@
 [project]
 name = "goroutines"
-version = "0.1.0"
+version = "0.2.0rc1"
 description = "Typed goroutines and channels for free-threaded Python, built on TonIO"
 readme = "README.md"
 requires-python = ">=3.14"

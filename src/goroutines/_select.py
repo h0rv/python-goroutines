@@ -12,6 +12,8 @@ from ._runtime import Handle
 class _Completion[T]:
     """A handle's completion signal never consumes a channel value."""
 
+    __slots__ = ("handle",)
+
     def __init__(self, handle: Handle[T]) -> None:
         self.handle = handle
 
@@ -25,9 +27,10 @@ class _Completion[T]:
 
 def _discard(work: object, pending: list[t.Event]) -> None:
     if isinstance(work, Handle):
-        if not work._done.is_set():
+        done = work._done
+        if not done.is_set():
             work._checkpoint.abort()
-            pending.append(work._done)
+            pending.append(done)
     elif (
         inspect.iscoroutine(work)
         and inspect.getcoroutinestate(work) == inspect.CORO_CREATED
