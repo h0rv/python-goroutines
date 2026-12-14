@@ -1,11 +1,11 @@
 [project]
 name = "goroutines"
-version = "0.2.0rc1"
+version = "0.2.0rc2.dev1"
 description = "Typed goroutines and channels for free-threaded Python, built on TonIO"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    "tonio @ git+https://github.com/h0rv/tonio.git@afdf75ce5d0658a9c3302f330407e86f473d7ad1",
+    "tonio @ git+https://github.com/h0rv/tonio.git@d294ca02cce88e06cf8332ca53676518a486d4e7",
 ]
 
 [project.urls]

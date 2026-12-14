@@ -13,7 +13,7 @@ wheels = [
 
 [[package]]
 name = "goroutines"
-version = "0.2.0rc1"
+version = "0.2.0rc2.dev1"
 source = { editable = "." }
 dependencies = [
     { name = "tonio" },
@@ -30,7 +30,7 @@ profile = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "tonio", git = "https://github.com/h0rv/tonio.git?rev=afdf75ce5d0658a9c3302f330407e86f473d7ad1" }]
+requires-dist = [{ name = "tonio", git = "https://github.com/h0rv/tonio.git?rev=d294ca02cce88e06cf8332ca53676518a486d4e7" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -136,7 +136,7 @@ wheels = [
 [[package]]
 name = "tonio"
 version = "0.10.7"
-source = { git = "https://github.com/h0rv/tonio.git?rev=afdf75ce5d0658a9c3302f330407e86f473d7ad1#afdf75ce5d0658a9c3302f330407e86f473d7ad1" }
+source = { git = "https://github.com/h0rv/tonio.git?rev=d294ca02cce88e06cf8332ca53676518a486d4e7#d294ca02cce88e06cf8332ca53676518a486d4e7" }
 
 [[package]]
 name = "ty"
