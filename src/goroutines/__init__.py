@@ -4,6 +4,7 @@ import tonio.colored as _tonio
 
 from ._channel import Chan, ChannelClosed
 from ._groups import ErrGroup, WaitGroup
+from ._net import Connection, serve
 from ._pool import for_each
 from ._runtime import Handle, block_on, go, offload, run
 from ._select import select
@@ -16,6 +17,7 @@ detach = go.detach
 __all__ = [
     "Chan",
     "ChannelClosed",
+    "Connection",
     "ErrGroup",
     "Handle",
     "WaitGroup",
@@ -27,5 +29,6 @@ __all__ = [
     "offload",
     "run",
     "select",
+    "serve",
     "spawn",
 ]

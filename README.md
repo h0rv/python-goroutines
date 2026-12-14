@@ -56,6 +56,32 @@ async def read_file(path: Path) -> bytes:
 
 We sent [four slow requests and one fast request](https://horv.co/python-goroutines/benchmarks.html#blocking) to a server with four async workers. We timed only the fast request. It took 52.43 ms at the median when the slow calls occupied all four workers. When we moved those calls to the blocking pool, it took 0.24 ms. The slow calls still took 50 ms each.
 
+## Serve TCP connections (experimental)
+
+This example echoes bytes from up to 64 clients at once. The server closes each connection when its handler returns. You do not need to track sockets or start a task for each connection yourself.
+
+```python
+import goroutines as go
+
+
+async def echo(conn: go.Connection) -> None:
+    while data := await conn.recv(8192):
+        await conn.send_all(data)
+
+
+async def main() -> None:
+    await go.serve("127.0.0.1", 8000, echo, limit=64)
+
+
+go.run(main)
+```
+
+TCP carries a stream of bytes. One read might return part of a message or several messages. Empty bytes mean the peer finished sending. Use the connection only inside its handler.
+
+`limit` counts active handlers, not threads. Idle clients occupy slots. When all slots are busy, one connection can wait in the queue and each listener can hold one more. Other clients wait in the operating system's backlog. Cancel `serve` to cancel and join its handlers. A client disconnect during a read or write ends that handler. Other unhandled errors stop the server, so catch recoverable application errors inside your handler.
+
+This prototype uses ordinary TonIO streams. It does not use the experimental idle socket pool or require io_uring.
+
 ## One producer, one consumer
 
 <table><tr><th>Go</th><th>Python</th></tr><tr><td valign="top">
