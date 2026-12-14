@@ -30,7 +30,7 @@ profile = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "tonio", git = "https://github.com/h0rv/tonio.git?rev=846d814e584307247f022cc481ee71de2545aecc" }]
+requires-dist = [{ name = "tonio", git = "https://github.com/h0rv/tonio.git?rev=afdf75ce5d0658a9c3302f330407e86f473d7ad1" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -136,7 +136,7 @@ wheels = [
 [[package]]
 name = "tonio"
 version = "0.10.7"
-source = { git = "https://github.com/h0rv/tonio.git?rev=846d814e584307247f022cc481ee71de2545aecc#846d814e584307247f022cc481ee71de2545aecc" }
+source = { git = "https://github.com/h0rv/tonio.git?rev=afdf75ce5d0658a9c3302f330407e86f473d7ad1#afdf75ce5d0658a9c3302f330407e86f473d7ad1" }
 
 [[package]]
 name = "ty"

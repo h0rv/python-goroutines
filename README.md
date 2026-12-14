@@ -34,7 +34,7 @@ Check that this prints `False`:
 uv run python -c "import sys; print(sys._is_gil_enabled())"
 ```
 
-The only runtime dependency is a [pinned TonIO fork](https://github.com/h0rv/tonio/tree/846d814e584307247f022cc481ee71de2545aecc) for channel selection, joined cancellation and worker detection. Both the fork and upstream report version 0.10.7.
+The only runtime dependency is a [pinned TonIO fork](https://github.com/h0rv/tonio/tree/afdf75ce5d0658a9c3302f330407e86f473d7ad1) for owned sockets, channel selection, joined cancellation and worker detection. Both the fork and upstream report version 0.10.7.
 
 To run the [audio pipeline](examples/pipeline.py) from a checkout, use `uv sync --locked` and `uv run examples/pipeline.py`. Run the tests with `uv run pytest -q`.
 
@@ -82,7 +82,7 @@ TCP carries a stream of bytes. One read might return part of a message or severa
 
 `limit` counts active handlers, not threads. Idle clients occupy slots. When all slots are busy, one connection can wait in the queue and each listener can hold one more. Other clients wait in the operating system's backlog. Cancel `serve` to cancel and join its handlers. A client disconnect during a read or write ends that handler. Other unhandled errors stop the server, so catch recoverable application errors inside your handler.
 
-This prototype uses ordinary TonIO streams. It does not use the experimental idle socket pool or require io_uring.
+TonIO tries each socket operation first and registers the socket for notifications only when it would block. It handles partial writes and closes the registration before releasing the socket. `serve` starts the handler immediately because some protocols send a greeting first. It does not park clients in the Linux idle pool or require io_uring.
 
 ## One producer, one consumer
 

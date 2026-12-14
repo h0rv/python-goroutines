@@ -1,8 +1,7 @@
-import sys
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 
-from tonio.colored.net import SocketListener, SocketStream, open_tcp_listeners
+from tonio.colored.net.owned import OwnedListener, OwnedStream, open_owned_listeners
 
 from ._channel import Chan
 from ._groups import ErrGroup
@@ -17,45 +16,20 @@ class Connection:
 
     __slots__ = ("_stream",)
 
-    def __init__(self, stream: SocketStream) -> None:
+    def __init__(self, stream: OwnedStream) -> None:
         self._stream = stream
 
     async def recv(self, size: int = 65536) -> bytes:
         """Read up to size bytes. Empty bytes mean the peer finished sending."""
-        if size <= 0:
-            raise ValueError("size must be positive")
         try:
-            return await self._stream.receive_some(size)
+            return await self._stream.recv(size)
         except ConnectionError as exc:
             raise _Disconnected from exc
 
     async def send_all(self, data: bytes, *parts: bytes) -> None:
         """Send every part in order. One handler must own writes to the stream."""
         try:
-            if not parts:
-                await self._stream.send_all(data)
-                return
-            buffers = (data, *parts)
-            if sys.platform == "win32":
-                for part in buffers:
-                    await self._stream.send_all(part)
-                return
-            # POSIX permits as few as 16 vectors. Never concatenate payloads.
-            for start in range(0, len(buffers), 16):
-                batch = buffers[start : start + 16]
-                if not any(batch):
-                    continue
-                sent = await self._stream.socket.sendmsg(batch)
-                if not sent:
-                    raise BrokenPipeError("sendmsg made no progress")
-                # A partial write can end inside any part. Let TonIO handle
-                # backpressure on the remainder without resending the prefix.
-                for part in batch:
-                    if sent >= len(part):
-                        sent -= len(part)
-                    else:
-                        await self._stream.send_all(memoryview(part)[sent:])
-                        sent = 0
+            await self._stream.send_all(data, *parts)
         except ConnectionError as exc:
             raise _Disconnected from exc
 
@@ -63,7 +37,7 @@ class Connection:
 type Handler = Callable[[Connection], Awaitable[None]]
 
 
-async def _accept(listener: SocketListener, incoming: Chan[SocketStream]) -> None:
+async def _accept(listener: OwnedListener, incoming: Chan[OwnedStream]) -> None:
     while True:
         stream = await listener.accept()
         try:
@@ -73,7 +47,7 @@ async def _accept(listener: SocketListener, incoming: Chan[SocketStream]) -> Non
             raise
 
 
-async def _consume(incoming: Chan[SocketStream], handler: Handler) -> None:
+async def _consume(incoming: Chan[OwnedStream], handler: Handler) -> None:
     async for stream in incoming:
         with stream:
             try:
@@ -95,9 +69,9 @@ async def serve(host: str, port: int, handler: Handler, *, limit: int = 256) -> 
     """
     if limit < 1:
         raise ValueError("limit must be positive")
-    incoming = Chan[SocketStream](1)
+    incoming = Chan[OwnedStream](1)
     with ExitStack() as stack:
-        listeners = await open_tcp_listeners(port, host=host)
+        listeners = await open_owned_listeners(port, host=host)
         for listener in listeners:
             stack.callback(listener.close)
         try:

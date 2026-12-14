@@ -5,7 +5,7 @@ description = "Typed goroutines and channels for free-threaded Python, built on 
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    "tonio @ git+https://github.com/h0rv/tonio.git@846d814e584307247f022cc481ee71de2545aecc",
+    "tonio @ git+https://github.com/h0rv/tonio.git@afdf75ce5d0658a9c3302f330407e86f473d7ad1",
 ]
 
 [project.urls]

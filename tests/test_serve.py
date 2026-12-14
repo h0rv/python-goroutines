@@ -1,11 +1,11 @@
-import sys
 from contextlib import closing
 from contextvars import ContextVar
 from threading import Lock
 
 import pytest
 import tonio.colored as t
-from tonio.colored.net import SocketListener, open_tcp_listeners, open_tcp_stream
+from tonio.colored.net import open_tcp_listeners, open_tcp_stream
+from tonio.colored.net.owned import OwnedListener, open_owned_listeners
 
 import goroutines as go
 from goroutines import _net
@@ -16,15 +16,14 @@ HOST = "127.0.0.1"
 
 async def _bind(monkeypatch: pytest.MonkeyPatch) -> int:
     # Bind once, without racing another process for a free test port.
-    (listener,) = await open_tcp_listeners(0, host=HOST)
-    port = listener.socket.getsockname()[1]
-    assert isinstance(port, int)
+    (listener,) = await open_owned_listeners(0, host=HOST)
+    port = listener.port
 
-    async def bound(port: int, *, host: str) -> list[SocketListener]:
-        assert host == HOST and port == listener.socket.getsockname()[1]
+    async def bound(port: int, *, host: str) -> list[OwnedListener]:
+        assert host == HOST and port == listener.port
         return [listener]
 
-    monkeypatch.setattr(_net, "open_tcp_listeners", bound)
+    monkeypatch.setattr(_net, "open_owned_listeners", bound)
     return port
 
 
@@ -89,22 +88,8 @@ async def test_handler_failure_stops_server(monkeypatch: pytest.MonkeyPatch) -> 
         assert await client.receive_some(1) == b""
 
 
-@pytest.mark.parametrize("prefix", [None, 2, 6, 9])
-async def test_vectored_send(
-    monkeypatch: pytest.MonkeyPatch, prefix: int | None
-) -> None:
+async def test_vectored_send(monkeypatch: pytest.MonkeyPatch) -> None:
     port = await _bind(monkeypatch)
-    if prefix is not None and sys.platform != "win32":
-        from tonio.colored.net import socket
-
-        original = socket.SocketType.sendmsg
-
-        async def short_send(
-            sock: socket.SocketType, buffers: tuple[bytes, ...]
-        ) -> int:
-            return await original(sock, (b"".join(buffers)[:prefix],))
-
-        monkeypatch.setattr(socket.SocketType, "sendmsg", short_send)
     parts = (b"",) * 16 + (b"header", b"", b"x" * 200_000, b"tail")
 
     async def send(conn: go.Connection) -> None:
