@@ -1,3 +1,4 @@
+import sys
 from contextlib import closing
 from contextvars import ContextVar
 from threading import Lock
@@ -86,6 +87,37 @@ async def test_handler_failure_stops_server(monkeypatch: pytest.MonkeyPatch) -> 
         with pytest.raises(ConnectionError, match="unrelated dependency"):
             await go.select(go.serve(HOST, port, fail, limit=2), timeout=2)
         assert await client.receive_some(1) == b""
+
+
+@pytest.mark.parametrize("prefix", [None, 2, 6, 9])
+async def test_vectored_send(
+    monkeypatch: pytest.MonkeyPatch, prefix: int | None
+) -> None:
+    port = await _bind(monkeypatch)
+    if prefix is not None and sys.platform != "win32":
+        from tonio.colored.net import socket
+
+        original = socket.SocketType.sendmsg
+
+        async def short_send(
+            sock: socket.SocketType, buffers: tuple[bytes, ...]
+        ) -> int:
+            return await original(sock, (b"".join(buffers)[:prefix],))
+
+        monkeypatch.setattr(socket.SocketType, "sendmsg", short_send)
+    parts = (b"",) * 16 + (b"header", b"", b"x" * 200_000, b"tail")
+
+    async def send(conn: go.Connection) -> None:
+        await conn.send_all(*parts)
+
+    with closing(await open_tcp_stream(HOST, port)) as client:
+        async with t.scope(immediate=True) as scope:
+            scope.spawn(go.serve(HOST, port, send, limit=1))
+            received = bytearray()
+            while chunk := await client.receive_some(4096):
+                received.extend(chunk)
+            assert received == b"".join(parts)
+            scope.cancel()
 
 
 async def test_bad_limit() -> None:

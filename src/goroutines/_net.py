@@ -1,3 +1,4 @@
+import sys
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 
@@ -28,10 +29,33 @@ class Connection:
         except ConnectionError as exc:
             raise _Disconnected from exc
 
-    async def send_all(self, data: bytes) -> None:
-        """Send all bytes, waiting for the peer to make room when necessary."""
+    async def send_all(self, data: bytes, *parts: bytes) -> None:
+        """Send every part in order. One handler must own writes to the stream."""
         try:
-            await self._stream.send_all(data)
+            if not parts:
+                await self._stream.send_all(data)
+                return
+            buffers = (data, *parts)
+            if sys.platform == "win32":
+                for part in buffers:
+                    await self._stream.send_all(part)
+                return
+            # POSIX permits as few as 16 vectors. Never concatenate payloads.
+            for start in range(0, len(buffers), 16):
+                batch = buffers[start : start + 16]
+                if not any(batch):
+                    continue
+                sent = await self._stream.socket.sendmsg(batch)
+                if not sent:
+                    raise BrokenPipeError("sendmsg made no progress")
+                # A partial write can end inside any part. Let TonIO handle
+                # backpressure on the remainder without resending the prefix.
+                for part in batch:
+                    if sent >= len(part):
+                        sent -= len(part)
+                    else:
+                        await self._stream.send_all(memoryview(part)[sent:])
+                        sent = 0
         except ConnectionError as exc:
             raise _Disconnected from exc
 

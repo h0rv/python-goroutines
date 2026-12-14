@@ -76,6 +76,8 @@ async def main() -> None:
 go.run(main)
 ```
 
+Use `await conn.send_all(header, body)` to send several byte strings in order without joining them first. On Unix the server can pass multiple parts to the kernel in one call. This does not guarantee a single packet or an atomic write.
+
 TCP carries a stream of bytes. One read might return part of a message or several messages. Empty bytes mean the peer finished sending. Use the connection only inside its handler.
 
 `limit` counts active handlers, not threads. Idle clients occupy slots. When all slots are busy, one connection can wait in the queue and each listener can hold one more. Other clients wait in the operating system's backlog. Cancel `serve` to cancel and join its handlers. A client disconnect during a read or write ends that handler. Other unhandled errors stop the server, so catch recoverable application errors inside your handler.
