@@ -34,7 +34,7 @@ Check that this prints `False`:
 uv run python -c "import sys; print(sys._is_gil_enabled())"
 ```
 
-The only runtime dependency is a [pinned TonIO fork](https://github.com/h0rv/tonio/tree/d294ca02cce88e06cf8332ca53676518a486d4e7) for optional Linux TCP batches, owned sockets, channel selection, joined cancellation and worker detection. Both the fork and upstream report version 0.10.7.
+The only runtime dependency is a [pinned TonIO fork](https://github.com/h0rv/tonio/tree/e8ee75fd51ef4ea96726d8fc5265d6c178883af4) for optional Linux TCP batches, owned sockets, channel selection, joined cancellation and worker detection. Both the fork and upstream report version 0.10.7.
 
 To run the [audio pipeline](examples/pipeline.py) from a checkout, use `uv sync --locked` and `uv run examples/pipeline.py`. Run the tests with `uv run pytest -q`.
 
