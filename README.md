@@ -2,7 +2,7 @@
 
 [Getting started](https://horv.co/python-goroutines/) · [Benchmarks](https://horv.co/python-goroutines/benchmarks.html) · [API](#api)
 
-**Free-threaded CPython only.** Use Python 3.14t or 3.15t with the GIL disabled. Regular CPython cannot run `goroutines`.
+**This experimental branch requires free-threaded CPython 3.15 or newer with the GIL disabled.** It uses explicit lazy imports for optional features. The [0.2.0rc2 release](https://github.com/h0rv/python-goroutines/releases/tag/v0.2.0rc2) also supports 3.14t.
 
 In asyncio, one blocking call on the event loop thread can delay every request on that loop. `goroutines` keeps application code off the main I/O thread. [TonIO](https://github.com/gi0baro/tonio) checks for ready sockets and timers on the main thread. Separate worker threads run your async functions, including `main()`. With the GIL disabled, those workers can run Python code in parallel on different CPU cores.
 
@@ -34,7 +34,7 @@ Check that this prints `False`:
 uv run python -c "import sys; print(sys._is_gil_enabled())"
 ```
 
-The only runtime dependency is a [pinned TonIO fork](https://github.com/h0rv/tonio/tree/e8ee75fd51ef4ea96726d8fc5265d6c178883af4) for optional Linux TCP batches, owned sockets, channel selection, joined cancellation and worker detection. Both the fork and upstream report version 0.10.7.
+The only runtime dependency is a [pinned TonIO fork](https://github.com/h0rv/tonio/tree/82574fc4180d9234ffb8a9c453b60418c14dd6f4) for optional Linux TCP batches, owned sockets, channel selection, joined cancellation and worker detection. Both the fork and upstream report version 0.10.7.
 
 To run the [audio pipeline](examples/pipeline.py) from a checkout, use `uv sync --locked` and `uv run examples/pipeline.py`. Run the tests with `uv run pytest -q`.
 
@@ -116,7 +116,29 @@ TCP carries a stream of bytes. One read might return part of a message or severa
 
 For tuning, `backlog=4096` requests a kernel queue size per listener. The OS can cap it. `yield_every=64` lets other tasks run after a burst of admissions. `nodelay=True` disables Nagle's algorithm on accepted connections. Set it to `False` to let TCP combine small writes.
 
-TonIO tries each socket operation first and registers the socket for notifications only when it would block. It handles partial writes and closes the registration before releasing the socket. `serve` starts the handler immediately because some protocols send a greeting first. It does not park clients in the Linux idle pool or require io_uring.
+TonIO tries each socket operation first and registers the socket for notifications only when it would block. It handles partial writes and closes the registration before releasing the socket. `serve` starts the first handler immediately, including for protocols that send a greeting first. The default transport uses Python sockets. On Linux, `transport="native"` selects TonIO's owned TCP streams. Neither transport requires io_uring.
+
+### Optional idle connections on Linux
+
+When each message can be handled independently, `idle_limit` lets the server keep a socket without a waiting handler. This selects the native Linux transport. Parked sockets still count toward `limit`. The server reserves an idle slot at admission only if the number of live connections including the new one is at most `idle_limit`. This leaves room for short connections.
+
+```python
+async def lines(conn: go.Connection) -> None:
+    while True:
+        try:
+            message = await conn.read_until(b"\n", limit=4096)
+        except ValueError:
+            return
+        await conn.send_all(message, b"\n")
+        if not conn.reusable or conn.park():
+            return
+
+
+async def main() -> None:
+    await go.serve("127.0.0.1", 8000, lines, limit=1024, idle_limit=900)
+```
+
+A successful `park()` requests ownership transfer on normal handler return. Return immediately and do not use that connection again. If input is already buffered, `park()` returns `False` so the current handler can consume it. When the socket becomes readable, including at EOF, a fresh handler receives a new connection object. Read before parking again. Do not park if the next message needs local state from the previous handler.
 
 ## One producer, one consumer
 

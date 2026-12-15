@@ -1,10 +1,20 @@
 from threading import Lock
 from types import TracebackType
+from typing import Protocol
 
 import tonio.colored as t
-from tonio.colored.net.owned import OwnedStream
 
 _CHUNK = 65536
+
+
+class Stream(Protocol):
+    async def recv(self, size: int) -> bytes: ...
+    async def send_all(self, data: bytes, *parts: bytes) -> None: ...
+    def close(self) -> None: ...
+
+
+# A stripe guards only the busy flag, never the read or an await.
+_LOCKS = tuple(Lock() for _ in range(256))
 
 
 class _ReadTurn:
@@ -13,7 +23,7 @@ class _ReadTurn:
     __slots__ = ("_busy", "_calls", "_every", "_lock")
 
     def __init__(self, every: int | None) -> None:
-        self._lock = Lock()
+        self._lock = _LOCKS[(id(self) >> 5) & 255]
         self._busy = False
         self._every = every
         self._calls = 0
@@ -54,21 +64,27 @@ def _fallbacks(separator: bytes) -> list[int]:
     return table
 
 
-class Reader:
+class Reader(_ReadTurn):
     """One read direction. Only successful reads consume buffered bytes."""
 
-    __slots__ = ("_buffer", "_stream", "_turn")
+    __slots__ = ("_buffer", "_stream")
 
-    def __init__(self, stream: OwnedStream, yield_every: int | None = None) -> None:
+    def __init__(self, stream: Stream, yield_every: int | None = None) -> None:
+        super().__init__(yield_every)
         self._stream = stream
-        self._turn = _ReadTurn(yield_every)
         self._buffer: bytearray | None = None
+
+    def has_buffered_input(self) -> bool:
+        with self._lock:
+            if self._busy:
+                raise RuntimeError("cannot reuse a connection during a read")
+            return bool(self._buffer)
 
     async def recv(self, size: int) -> bytes:
         """Return up to size bytes, or empty bytes at EOF."""
         if size <= 0:
             raise ValueError("size must be positive")
-        with self._turn as should_yield:
+        with self as should_yield:
             if should_yield:
                 await t.sleep(0)
             if not self._buffer:
@@ -81,7 +97,7 @@ class Reader:
             raise ValueError("size must be nonnegative")
         if not size:
             return b""
-        with self._turn as should_yield:
+        with self as should_yield:
             if should_yield:
                 await t.sleep(0)
             if self._buffer is None:
@@ -96,7 +112,7 @@ class Reader:
             raise ValueError("separator must not be empty")
         if limit < 0:
             raise ValueError("limit must be nonnegative")
-        with self._turn as should_yield:
+        with self as should_yield:
             if should_yield:
                 await t.sleep(0)
             end = limit + len(separator)

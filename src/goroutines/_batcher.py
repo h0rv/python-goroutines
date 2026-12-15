@@ -1,7 +1,7 @@
 from collections import deque
 from collections.abc import Callable
+from copy import copy
 from dataclasses import dataclass, field
-from itertools import islice
 from math import isfinite
 from threading import Lock
 from time import monotonic
@@ -19,12 +19,24 @@ class BatchFull(Exception):
 
 
 @dataclass(slots=True)
-class _Request[Input, Output]:
-    item: Input
+class _Batch[Input, Output]:
     deadline: float
+    items: list[Input] = field(default_factory=list)
     done: t.Event = field(default_factory=t.Event)
-    error: BaseException | None = None
-    value: Output = field(init=False, repr=False)
+    running: bool = False
+    result: tuple[Output, ...] | Exception | None = None
+
+
+def _caller_error(error: Exception) -> Exception:
+    # Raising the same instance in every caller appends to its traceback.
+    try:
+        duplicate = copy(error)
+    except Exception:
+        return error  # Some custom exceptions cannot be reconstructed.
+    duplicate.__cause__ = error.__cause__
+    duplicate.__context__ = error.__context__
+    duplicate.__suppress_context__ = error.__suppress_context__
+    return duplicate.with_traceback(error.__traceback__)
 
 
 class Batcher[Input, Output]:
@@ -55,7 +67,8 @@ class Batcher[Input, Output]:
         self._delay = delay
         self._capacity = capacity
         self._lock = Lock()
-        self._pending: deque[_Request[Input, Output]] = deque()
+        self._pending: deque[_Batch[Input, Output]] = deque()
+        self._count = 0
         self._wake = t.Event()
         self._collector: Handle[None] | None = None
         self._active = False
@@ -74,74 +87,80 @@ class Batcher[Input, Output]:
         with self._lock:
             if not self._active:
                 raise RuntimeError("submit requires an active Batcher")
-            if len(self._pending) >= self._capacity:
+            if self._count >= self._capacity:
                 raise BatchFull
-            request: _Request[Input, Output] = _Request(item, monotonic() + self._delay)
-            self._pending.append(request)
-            if len(self._pending) in (1, self._size):
+            batch = self._pending[-1] if self._pending else None
+            if batch is None or batch.running or len(batch.items) == self._size:
+                batch = _Batch(monotonic() + self._delay)
+                self._pending.append(batch)
+            index = len(batch.items)
+            batch.items.append(item)
+            self._count += 1
+            if self._count == 1 or self._count == self._size:
                 self._wake.set()
-        await request.done.wait()
-        if request.error is not None:
-            raise request.error
-        return request.value
+        await batch.done.wait()
+        result = batch.result
+        if result is None:
+            raise RuntimeError("Batcher stopped before completion")
+        if isinstance(result, Exception):
+            raise _caller_error(result)
+        return result[index]
 
     async def _collect(self) -> None:
         try:
             while True:
                 with self._lock:
+                    batch = self._pending[0] if self._pending else None
                     delay = None
-                    if self._pending:
-                        delay = self._pending[0].deadline - monotonic()
-                        if not self._active or len(self._pending) >= self._size:
-                            delay = 0
-                    elif not self._active:
-                        return
+                    if batch is None:
+                        if not self._active:
+                            return
+                    else:
+                        delay = batch.deadline - monotonic()
+                        batch.running = (
+                            not self._active
+                            or len(batch.items) == self._size
+                            or delay <= 0
+                        )
                     self._wake.clear()
-                if delay is None or delay > 0:
-                    # A timed wait returns normally. Recheck the queue and clock.
-                    await self._wake.wait(delay)
+                if batch is not None and batch.running:
+                    await self._flush(batch)
                 else:
-                    await self._flush()
+                    await self._wake.wait(delay)
+                del batch  # Release references outside the lock before going idle.
         finally:
             self._abort()
 
-    async def _flush(self) -> None:
-        # Keep running requests in the queue until publication so an abort
-        # can resolve them immediately, even while the callback is blocked.
-        with self._lock:
-            batch = list(islice(self._pending, self._size))
-        if not batch:
-            return
-        error = None
+    async def _flush(self, batch: _Batch[Input, Output]) -> None:
+        # The callback may mutate its inputs or reuse its output list.
+        count = len(batch.items)
+        result: tuple[Output, ...] | Exception
         try:
-            items = [request.item for request in batch]
             if self._inline is None:
-                values = await self._run(items)
+                values = await self._run(batch.items)
             else:
-                values = self._inline(items)
-            if len(values) != len(batch):
+                values = self._inline(batch.items)
+            result = tuple(values)
+            if len(result) != count:
                 raise ValueError("batch callback must return one output per input")
-            for request, value in zip(batch, values, strict=True):
-                request.value = value
         except Exception as exc:
-            error = exc
+            result = exc
         with self._lock:
-            if not self._pending:
+            if not self._pending:  # An abort already woke the callers.
                 return
-            for _ in batch:
-                self._pending.popleft()
-        for request in batch:
-            request.error = error
-            request.done.set()
+            self._pending.popleft()
+            self._count -= count
+            batch.result = result
+        batch.done.set()
 
     def _abort(self) -> None:
         with self._lock:
             self._active = False
             pending, self._pending = self._pending, deque()
+            self._count = 0
             self._wake.set()
-        for request in pending:
-            request.error = RuntimeError("Batcher stopped before completion")
-            request.done.set()
+        for batch in pending:
+            batch.done.set()
 
     async def __aexit__(
         self,

@@ -1,6 +1,6 @@
 version = 1
 revision = 5
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 
 [[package]]
 name = "colorama"
@@ -13,7 +13,7 @@ wheels = [
 
 [[package]]
 name = "goroutines"
-version = "0.2.0rc3.dev1"
+version = "0.2.0rc3.dev2"
 source = { editable = "." }
 dependencies = [
     { name = "tonio" },
@@ -30,7 +30,7 @@ profile = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "tonio", git = "https://github.com/h0rv/tonio.git?rev=e8ee75fd51ef4ea96726d8fc5265d6c178883af4" }]
+requires-dist = [{ name = "tonio", git = "https://github.com/h0rv/tonio.git?rev=82574fc4180d9234ffb8a9c453b60418c14dd6f4" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -136,7 +136,7 @@ wheels = [
 [[package]]
 name = "tonio"
 version = "0.10.7"
-source = { git = "https://github.com/h0rv/tonio.git?rev=e8ee75fd51ef4ea96726d8fc5265d6c178883af4#e8ee75fd51ef4ea96726d8fc5265d6c178883af4" }
+source = { git = "https://github.com/h0rv/tonio.git?rev=82574fc4180d9234ffb8a9c453b60418c14dd6f4#82574fc4180d9234ffb8a9c453b60418c14dd6f4" }
 
 [[package]]
 name = "ty"

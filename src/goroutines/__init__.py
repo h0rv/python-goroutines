@@ -2,13 +2,13 @@
 
 import tonio.colored as _tonio
 
-from ._batcher import Batcher, BatchFull
-from ._channel import Chan, ChannelClosed
-from ._groups import ErrGroup, WaitGroup
-from ._net import Connection, serve
-from ._pool import for_each
 from ._runtime import Handle, block_on, go, offload, run
-from ._select import select
+lazy from ._batcher import Batcher, BatchFull
+lazy from ._channel import Chan, ChannelClosed
+lazy from ._groups import ErrGroup, WaitGroup
+lazy from ._net import Connection, serve
+lazy from ._pool import for_each
+lazy from ._select import select
 
 # Fixed batches use TonIO's native join, not a cancellable scope.
 batch = _tonio.spawn.without_results

@@ -30,7 +30,7 @@ async def _admitted[I, O](batcher: Batcher[I, O], count: int) -> None:
     deadline = monotonic() + 2
     while monotonic() < deadline:
         with batcher._lock:
-            if len(batcher._pending) == count:
+            if batcher._count == count:
                 return
         await t.sleep(0)
     pytest.fail("requests were not admitted")
@@ -85,20 +85,25 @@ async def test_delay_and_normal_exit_flush_partial_batches() -> None:
 
 
 @pytest.mark.tonio
-async def test_running_and_queued_requests_count_toward_capacity() -> None:
+@pytest.mark.parametrize("size", [1, 3])
+async def test_running_and_queued_requests_count_toward_capacity(size: int) -> None:
     started, release = t.Event(), Event()
     running = Lock()
 
     def slow(items: list[int]) -> list[int]:
         assert running.acquire(blocking=False)
         try:
+            # A callback may consume its inputs. Even a partial batch must
+            # stay closed and count against capacity until it returns.
+            values = items.copy()
+            items.clear()
             started.set()
             assert release.wait(3)
-            return items
+            return values
         finally:
             running.release()
 
-    async with Batcher(slow, size=1, delay=0, capacity=2) as batcher:
+    async with Batcher(slow, size=size, delay=0, capacity=2) as batcher:
         try:
             first = go.spawn(batcher.submit(1))
             await started.wait(1)
@@ -143,9 +148,12 @@ async def test_callback_failures_apply_to_whole_batch_and_allow_retry() -> None:
     async with Batcher(process, size=2, delay=60, capacity=2) as batcher:
         for item, error in [(1, LookupError), (2, ValueError)]:
             jobs = [go.spawn(batcher.submit(item)) for _ in range(2)]
+            failures: list[Exception] = []
             for job in jobs:
-                with pytest.raises(error):
+                with pytest.raises(error) as caught:
                     await job
+                failures.append(caught.value)
+            assert failures[0] is not failures[1]
         retry = go.spawn(batcher.submit(3))
         assert await batcher.submit(4) == 4
         assert await retry == 3
