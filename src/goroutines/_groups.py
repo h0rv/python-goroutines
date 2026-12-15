@@ -12,11 +12,12 @@ from ._runtime import _dispatch
 class WaitGroup:
     """Join all children on exit and report their failures together."""
 
+    __slots__ = ("__weakref__", "_active", "_errors", "_lock", "_scope")
     _fail_fast = False
 
     def __init__(self) -> None:
         self._scope = t.scope(cancel_on_exc=self._fail_fast, immediate=True)
-        self._errors: list[BaseException] = []
+        self._errors: list[BaseException] | None = None
         self._active = False
         self._lock = Lock()
 
@@ -77,7 +78,10 @@ class WaitGroup:
         with self._lock:
             if self._fail_fast and self._errors:
                 return
-            self._errors.append(exc)
+            if self._errors is None:
+                self._errors = [exc]
+            else:
+                self._errors.append(exc)
         if self._fail_fast:
             self._scope.cancel()
 
@@ -99,10 +103,11 @@ class WaitGroup:
                 raise BaseExceptionGroup("WaitGroup failures", self._errors)
         finally:
             # A retained group must not keep child tracebacks alive.
-            self._errors.clear()
+            self._errors = None
 
 
 class ErrGroup(WaitGroup):
     """Cancel peers at their next suspension and propagate the first error."""
 
+    __slots__ = ()
     _fail_fast = True

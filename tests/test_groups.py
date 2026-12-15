@@ -15,6 +15,18 @@ async def _noop() -> None:
     pass
 
 
+@pytest.mark.tonio
+@pytest.mark.parametrize("factory", [go.WaitGroup, go.ErrGroup])
+async def test_group_without_errors(factory: type[go.WaitGroup]) -> None:
+    group = factory()
+    reference = weakref.ref(group)
+    async with group:
+        group.go(_noop())
+        assert group._errors is None
+    assert group._errors is None
+    assert reference() is group
+
+
 def test_reject_non_tonio_context_before_registering_children() -> None:
     async def main() -> None:
         async with go.WaitGroup():
