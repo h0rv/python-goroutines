@@ -20,7 +20,7 @@ def run[T](
     blocking_threads: int | None = None,
     context: bool = False,
 ) -> T:
-    """Start TonIO. Use context=True for per-task contextvars, e.g. request IDs."""
+    """Start TonIO. threads=0 polls and runs coroutines on the calling thread."""
     if sys._is_gil_enabled() is not False:
         raise RuntimeError(
             "goroutines requires free-threaded Python with the GIL disabled"
@@ -31,12 +31,17 @@ def run[T](
     # More workers hurt short I/O dispatches in the workload sweep.
     workers = min(4, cores) if threads is None else threads
     blocking = cores if blocking_threads is None else blocking_threads
-    if workers < 1 or blocking < 1:
-        raise ValueError("thread counts must be positive")
+    current = workers == 0
+    if workers < 0 or blocking < 1:
+        raise ValueError(
+            "threads cannot be negative and blocking_threads must be positive"
+        )
 
     async def entry() -> T:
         # Call the user's factory here, not on the thread entering the runtime.
-        if t.worker_kind() != "async" or get_ident() == main_thread().ident:
+        if t.worker_kind() != "async" or (
+            not current and get_ident() == main_thread().ident
+        ):
             raise RuntimeError("TonIO did not dispatch the entry point to a worker")
         _running.set()
         try:
@@ -45,7 +50,10 @@ def run[T](
             _running.clear()
 
     runtime = t.runtime(
-        threads=workers, blocking_threadpool_size=blocking, context=context
+        threads=workers,
+        blocking_threadpool_size=blocking,
+        context=context,
+        current_thread=current,
     )
     return runtime.run_until_complete(entry())
 
