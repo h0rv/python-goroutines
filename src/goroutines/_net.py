@@ -1,10 +1,9 @@
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
+from threading import Lock
 
+import tonio.colored as t
 from tonio.colored.net.owned import OwnedListener, OwnedStream, open_owned_listeners
-
-from ._channel import Chan
-from ._groups import ErrGroup
 
 
 class _Disconnected(ConnectionError):
@@ -37,50 +36,89 @@ class Connection:
 type Handler = Callable[[Connection], Awaitable[None]]
 
 
-async def _accept(listener: OwnedListener, incoming: Chan[OwnedStream]) -> None:
-    while True:
-        stream = await listener.accept()
-        try:
-            await incoming.send(stream)
-        except BaseException:
-            stream.close()
-            raise
+async def serve(
+    host: str,
+    port: int,
+    handler: Handler,
+    *,
+    limit: int = 256,
+    backlog: int = 4096,
+    yield_every: int = 64,
+    nodelay: bool = True,
+) -> None:
+    """Start one task per admitted connection. Cancel and join all on exit.
 
-
-async def _consume(incoming: Chan[OwnedStream], handler: Handler) -> None:
-    async for stream in incoming:
-        with stream:
-            try:
-                # Each handler gets its own task, including its own context when
-                # run(context=True). The consumer owns even an unstarted handler.
-                async with ErrGroup() as task:
-                    task.go(handler(Connection(stream)))
-            except _Disconnected:
-                # A disconnected client should not bring down other clients.
-                continue
-
-
-async def serve(host: str, port: int, handler: Handler, *, limit: int = 256) -> None:
-    """Run a bounded TCP server until cancelled or a handler fails.
-
-    At most limit handlers run at once. One connection can wait in the queue
-    and each listener can hold one more while waiting to enqueue it. On exit,
-    cancel and join handlers before releasing listeners and queued connections.
+    The limit is shared by all listeners. Each may hold one additional socket
+    while full. Yield after each burst of yield_every admissions for fairness.
     """
-    if limit < 1:
-        raise ValueError("limit must be positive")
-    incoming = Chan[OwnedStream](1)
+    if limit < 1 or backlog < 1 or yield_every < 1:
+        raise ValueError("limit, backlog and yield_every must be positive")
+    lock = Lock()
+    active: set[OwnedStream] = set()
+    full: t.Event | None = None
+    failed = t.Event()
+    error: BaseException | None = None
+    tasks = t.scope(immediate=True, cancel_on_exc=True)
+
+    def fail(exc: BaseException) -> None:
+        nonlocal error
+        with lock:
+            if error is None:
+                error = exc
+                failed.set()
+
+    async def run(stream: OwnedStream) -> None:
+        nonlocal full
+        try:
+            with stream:
+                await handler(Connection(stream))
+        except _Disconnected:
+            pass
+        finally:
+            with lock:
+                active.remove(stream)
+                if full is not None:
+                    full.set()
+                    full = None
+
+    async def accept(listener: OwnedListener) -> None:
+        nonlocal full
+        while True:
+            for _ in range(yield_every):
+                stream = await listener.accept(nodelay=nodelay)
+                try:
+                    while True:
+                        with lock:
+                            if error is not None:
+                                stream.close()
+                                return
+                            if len(active) < limit:
+                                active.add(stream)
+                                break
+                            if full is None:
+                                full = t.Event()
+                            ready = full
+                        await ready.wait()
+                except BaseException:
+                    stream.close()
+                    raise
+                tasks.spawn(run(stream), on_error=fail)
+            await t.sleep(0)
+
     with ExitStack() as stack:
-        listeners = await open_owned_listeners(port, host=host)
+        listeners = await open_owned_listeners(port, host=host, backlog=backlog)
         for listener in listeners:
             stack.callback(listener.close)
         try:
-            async with ErrGroup() as group:
+            async with tasks:
                 for listener in listeners:
-                    group.go(_accept(listener, incoming))
-                for _ in range(limit):
-                    group.go(_consume(incoming, handler))
+                    tasks.spawn(accept(listener), on_error=fail)
+                await failed.wait()
+                with lock:
+                    cause = error
+                assert cause is not None
+                raise cause
         finally:
-            incoming.close()
-            async for stream in incoming:
+            # A cancelled task may never enter run(). Its stream is still ours.
+            for stream in active:
                 stream.close()

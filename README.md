@@ -80,7 +80,9 @@ Use `await conn.send_all(header, body)` to send several byte strings in order wi
 
 TCP carries a stream of bytes. One read might return part of a message or several messages. Empty bytes mean the peer finished sending. Use the connection only inside its handler.
 
-`limit` counts active handlers, not threads. Idle clients occupy slots. When all slots are busy, one connection can wait in the queue and each listener can hold one more. Other clients wait in the operating system's backlog. Cancel `serve` to cancel and join its handlers. A client disconnect during a read or write ends that handler. Other unhandled errors stop the server, so catch recoverable application errors inside your handler.
+`limit` caps active handlers across all listeners. It does not reserve tasks or threads. The server starts a task when a connection arrives. Idle clients still occupy slots. At the limit, each listener can hold one more connection. Other clients wait in the operating system's backlog. Cancel `serve` to cancel and join its handlers. A client disconnect during a read or write ends that handler. Other unhandled errors stop the server, so catch recoverable application errors inside your handler.
+
+For tuning, `backlog=4096` requests a kernel queue size per listener. The OS can cap it. `yield_every=64` lets other tasks run after a burst of admissions. `nodelay=True` disables Nagle's algorithm on accepted connections. Set it to `False` to let TCP combine small writes.
 
 TonIO tries each socket operation first and registers the socket for notifications only when it would block. It handles partial writes and closes the registration before releasing the socket. `serve` starts the handler immediately because some protocols send a greeting first. It does not park clients in the Linux idle pool or require io_uring.
 
