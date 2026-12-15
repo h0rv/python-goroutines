@@ -1,6 +1,6 @@
 [project]
 name = "goroutines"
-version = "0.2.0rc2.dev1"
+version = "0.2.0rc2"
 description = "Typed goroutines and channels for free-threaded Python, built on TonIO"
 readme = "README.md"
 requires-python = ">=3.14"
@@ -9,7 +9,7 @@ dependencies = [
 ]
 
 [project.urls]
-Documentation = "https://h0rv.github.io/python-goroutines/"
+Documentation = "https://horv.co/python-goroutines/"
 Repository = "https://github.com/h0rv/python-goroutines"
 
 [build-system]

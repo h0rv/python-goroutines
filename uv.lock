@@ -13,7 +13,7 @@ wheels = [
 
 [[package]]
 name = "goroutines"
-version = "0.2.0rc2.dev1"
+version = "0.2.0rc2"
 source = { editable = "." }
 dependencies = [
     { name = "tonio" },
