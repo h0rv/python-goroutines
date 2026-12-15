@@ -156,6 +156,46 @@ async def test_demand_and_reuse(monkeypatch: pytest.MonkeyPatch) -> None:
     assert started == 150
 
 
+async def test_buffered_frames_and_client_eof(monkeypatch: pytest.MonkeyPatch) -> None:
+    port = await _bind(monkeypatch)
+    disconnected = t.Event()
+
+    async def echo(conn: go.Connection) -> None:
+        try:
+            while True:
+                size = int(await conn.read_until(b":", limit=3))
+                data = await conn.read_exactly(size)
+                assert await conn.recv(1) == b","
+                await conn.send_all(data)
+        finally:
+            disconnected.set()
+
+    async with t.scope(immediate=True) as scope:
+        scope.spawn(go.serve(HOST, port, echo, limit=1, read_yield_every=2))
+        with closing(await open_tcp_stream(HOST, port)) as short:
+            await short.send_all(b"3:x")
+        await disconnected.wait(2)
+        assert disconnected.is_set()
+        with closing(await open_tcp_stream(HOST, port)) as client:
+            await client.send_all(b"1:a,1:b,")
+            assert await client.receive_some(1) == b"a"
+            assert await client.receive_some(1) == b"b"
+        scope.cancel()
+
+
+async def test_unrelated_eof_stops_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    port = await _bind(monkeypatch)
+
+    async def fail(conn: go.Connection) -> None:
+        raise EOFError("dependency closed")
+
+    with (
+        closing(await open_tcp_stream(HOST, port)),
+        pytest.raises(EOFError, match="dependency closed"),
+    ):
+        await go.select(go.serve(HOST, port, fail), timeout=2)
+
+
 async def test_bad_limit() -> None:
     async def ignore(conn: go.Connection) -> None:
         pass
@@ -166,3 +206,5 @@ async def test_bad_limit() -> None:
         await go.serve(HOST, 0, ignore, backlog=0)
     with pytest.raises(ValueError, match="positive"):
         await go.serve(HOST, 0, ignore, yield_every=0)
+    with pytest.raises(ValueError, match="positive"):
+        await go.serve(HOST, 0, ignore, read_yield_every=0)

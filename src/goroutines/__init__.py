@@ -2,6 +2,7 @@
 
 import tonio.colored as _tonio
 
+from ._batcher import Batcher, BatchFull
 from ._channel import Chan, ChannelClosed
 from ._groups import ErrGroup, WaitGroup
 from ._net import Connection, serve
@@ -15,6 +16,8 @@ spawn = go
 detach = go.detach
 
 __all__ = [
+    "BatchFull",
+    "Batcher",
     "Chan",
     "ChannelClosed",
     "Connection",

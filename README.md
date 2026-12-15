@@ -56,6 +56,20 @@ async def read_file(path: Path) -> bytes:
 
 We sent [four slow requests and one fast request](https://horv.co/python-goroutines/benchmarks.html#blocking) to a server with four async workers. We timed only the fast request. It took 52.43 ms at the median when the slow calls occupied all four workers. When we moved those calls to the blocking pool, it took 0.24 ms. The slow calls still took 50 ms each.
 
+## Collect requests into batches (experimental)
+
+Use `go.Batcher` when independent callers can share one operation. For example, `lookup_many` can send one database query and return one result for each input, in order.
+
+```python
+async with go.Batcher(lookup_many, size=32, delay=0.005, capacity=256) as lookups:
+    jobs = [go.spawn(lookups.submit(key)) for key in keys]
+    results = [await job for job in jobs]
+```
+
+A single collector runs the synchronous callback on the blocking pool when a batch fills or the oldest request reaches its delay in seconds. An earlier batch can delay the next one. `inline=True` runs the callback on the collector's async worker instead. A slow inline callback blocks that worker. For resources tied to a particular thread, use inline mode only with one async worker and create the resource on that worker.
+
+`submit` raises `go.BatchFull` when queued and running items reach capacity. A callback exception or a wrong result count fails the whole batch. Cancelling a caller stops its wait, not the admitted operation. Normal exit drains work. Exceptional exit fails outstanding callers and waits for any running callback to return. A failed wait does not mean a write was rolled back.
+
 ## Serve TCP connections (experimental)
 
 This example echoes bytes from up to 64 clients at once. The server closes each connection when its handler returns. You do not need to track sockets or start a task for each connection yourself.
@@ -77,6 +91,24 @@ go.run(main)
 ```
 
 Use `await conn.send_all(header, body)` to send several byte strings in order without joining them first. On Unix the server can pass multiple parts to the kernel in one call. This does not guarantee a single packet or an atomic write.
+
+For a protocol with a decimal length followed by a colon and a payload, you can read a complete message without handling partial packets yourself:
+
+```python
+async def echo_message(conn: go.Connection) -> None:
+    try:
+        length = await conn.read_until(b":", limit=5)
+    except ValueError:
+        return
+    if not length.isdigit() or (size := int(length)) > 65536:
+        return
+    payload = await conn.read_exactly(size)
+    await conn.send_all(length, b":", payload)
+```
+
+`read_until` consumes the separator and returns the bytes before it. The limit excludes the separator. Handle `ValueError` inside the handler for invalid client input. Both methods raise `EOFError` on incomplete input. Buffered bytes remain available to `recv` or another read after cancellation, a limit error or EOF. Only one read can be in progress. An uncaught incomplete read from the connection ends just that handler.
+
+Set `read_yield_every=16` on `serve` to give other tasks a turn before every new group of 16 reads per connection, including buffered reads. Empty `read_exactly(0)` calls do not count. This setting is off by default. It cannot interrupt CPU work between reads.
 
 TCP carries a stream of bytes. One read might return part of a message or several messages. Empty bytes mean the peer finished sending. Use the connection only inside its handler.
 

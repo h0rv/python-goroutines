@@ -5,23 +5,55 @@ from threading import Lock
 import tonio.colored as t
 from tonio.colored.net.owned import OwnedListener, OwnedStream, open_owned_listeners
 
+from ._reader import Reader
+
 
 class _Disconnected(ConnectionError):
+    pass
+
+
+class _IncompleteRead(EOFError):
     pass
 
 
 class Connection:
     """A TCP stream owned by one handler. The server closes it on return."""
 
-    __slots__ = ("_stream",)
+    __slots__ = ("_reader", "_stream")
 
-    def __init__(self, stream: OwnedStream) -> None:
+    def __init__(
+        self, stream: OwnedStream, *, read_yield_every: int | None = None
+    ) -> None:
+        if read_yield_every is not None and read_yield_every < 1:
+            raise ValueError("read_yield_every must be positive")
         self._stream = stream
+        self._reader = Reader(stream, yield_every=read_yield_every)
 
     async def recv(self, size: int = 65536) -> bytes:
         """Read up to size bytes. Empty bytes mean the peer finished sending."""
         try:
-            return await self._stream.recv(size)
+            return await self._reader.recv(size)
+        except ConnectionError as exc:
+            raise _Disconnected from exc
+
+    async def read_until(self, separator: bytes, *, limit: int) -> bytes:
+        """Consume a separator and return at most limit bytes preceding it.
+
+        Raise EOFError for incomplete input and ValueError for oversized input.
+        """
+        try:
+            return await self._reader.read_until(separator, limit=limit)
+        except EOFError as exc:
+            raise _IncompleteRead from exc
+        except ConnectionError as exc:
+            raise _Disconnected from exc
+
+    async def read_exactly(self, size: int) -> bytes:
+        """Return size bytes or raise EOFError if the peer closes too early."""
+        try:
+            return await self._reader.read_exactly(size)
+        except EOFError as exc:
+            raise _IncompleteRead from exc
         except ConnectionError as exc:
             raise _Disconnected from exc
 
@@ -44,15 +76,19 @@ async def serve(
     limit: int = 256,
     backlog: int = 4096,
     yield_every: int = 64,
+    read_yield_every: int | None = None,
     nodelay: bool = True,
 ) -> None:
     """Start one task per admitted connection. Cancel and join all on exit.
 
     The limit is shared by all listeners. Each may hold one additional socket
     while full. Yield after each burst of yield_every admissions for fairness.
+    Optionally yield between groups of read_yield_every reads per connection.
     """
     if limit < 1 or backlog < 1 or yield_every < 1:
         raise ValueError("limit, backlog and yield_every must be positive")
+    if read_yield_every is not None and read_yield_every < 1:
+        raise ValueError("read_yield_every must be positive")
     lock = Lock()
     active: set[OwnedStream] = set()
     full: t.Event | None = None
@@ -71,8 +107,8 @@ async def serve(
         nonlocal full
         try:
             with stream:
-                await handler(Connection(stream))
-        except _Disconnected:
+                await handler(Connection(stream, read_yield_every=read_yield_every))
+        except _Disconnected, _IncompleteRead:
             pass
         finally:
             with lock:
