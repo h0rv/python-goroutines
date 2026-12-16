@@ -8,6 +8,7 @@ this file alone and without the shared fixtures::
 
 import errno
 import os
+import resource
 import socket
 import struct
 import subprocess
@@ -88,11 +89,12 @@ async def serving(
     *,
     limit: int = 64,
     idle_timeout: float | None = None,
+    **options: object,
 ) -> None:
     """Run serve beside body(port), then cancel serve and wait for it."""
     port = free_port()
     async with t.scope(immediate=True) as scope:
-        scope.spawn(go.serve(HOST, port, handler, limit=limit, backend=backend, idle_timeout=idle_timeout))
+        scope.spawn(go.serve(HOST, port, handler, limit=limit, backend=backend, idle_timeout=idle_timeout, **options))
         try:
             await body(port)
         finally:
@@ -383,3 +385,61 @@ def test_bad_limit_is_rejected(backend: _net.Backend) -> None:
 
     with pytest.raises(ValueError, match="positive"):
         run(call)
+
+
+def test_direct_descriptors_run_the_same_handlers_and_take_no_process_descriptors() -> None:
+    before = fds()
+    held: list[socket.socket] = []
+    seen: dict[str, int] = {}
+
+    def client(port: int) -> None:
+        held.append(connect(port))  # waits until the server is up, so its rings and listener exist
+        base = fds()
+        for _ in range(99):
+            held.append(connect(port))
+        for i, c in enumerate(held):
+            c.sendall(b"hi%d" % i)
+        for i, c in enumerate(held):
+            assert recv_exact(c, len(b"hi%d" % i)) == b"hi%d" % i
+        seen["extra"] = fds() - base - 99
+
+    def release() -> None:
+        for c in held:
+            c.close()
+
+    async def body(port: int) -> None:
+        await t.spawn_blocking(client, port)
+        await t.spawn_blocking(release)
+
+    async def main() -> None:
+        await serving("uring", echo, body, limit=120, direct=True, table_size=256)
+        await t.sleep(0.05)
+
+    run(main)
+    #: 99 more connections, held open and served, added no descriptor beyond the clients' own ends
+    assert seen["extra"] == 0
+    assert fds() == before
+
+
+def test_direct_needs_the_ring_and_a_sane_table() -> None:
+    async def nothing(conn: go.Connection) -> None:
+        return None
+
+    loose: Callable[..., Awaitable[None]] = go.serve
+
+    async def direct_on_epoll() -> None:
+        await loose(HOST, 0, nothing, direct=True)
+
+    async def table_without_direct() -> None:
+        await loose(HOST, 0, nothing, backend="uring", table_size=64)
+
+    async def table_too_big() -> None:
+        soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        await loose(HOST, 0, nothing, backend="uring", direct=True, table_size=soft + 1)
+
+    with pytest.raises(ValueError, match="need backend='uring'"):
+        run(direct_on_epoll)
+    with pytest.raises(ValueError, match="needs direct=True"):
+        run(table_without_direct)
+    with pytest.raises(ValueError, match="RLIMIT_NOFILE"):
+        run(table_too_big)

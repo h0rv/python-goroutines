@@ -109,7 +109,9 @@ class _Session:
         self.slots.release()
 
 
-async def _listen_ring(port: int, host: str, limit: int, idle_timeout: float | None) -> list[Listener]:
+async def _listen_ring(
+    port: int, host: str, limit: int, idle_timeout: float | None, direct: bool, table_size: int | None
+) -> list[Listener]:
     if sys.platform != "linux":
         raise RuntimeError("backend='uring' needs Linux")
     try:
@@ -117,7 +119,14 @@ async def _listen_ring(port: int, host: str, limit: int, idle_timeout: float | N
     except ImportError as exc:
         raise RuntimeError("backend='uring' needs a TonIO build with io_uring support") from exc
     try:
-        return await ring_listen(port, host=host, max_connections=limit, idle_timeout=idle_timeout)
+        return await ring_listen(
+            port,
+            host=host,
+            max_connections=limit,
+            idle_timeout=idle_timeout,
+            direct=direct,
+            table_size=table_size,
+        )
     except RuntimeError as exc:
         raise RuntimeError(
             f"backend='uring' does not fall back to epoll. It needs go.run(..., threads=0), one server per thread "
@@ -133,6 +142,8 @@ async def serve(
     limit: int = 256,
     backend: Backend = "epoll",
     idle_timeout: float | None = None,
+    direct: bool = False,
+    table_size: int | None = None,
 ) -> None:
     """Run a bounded TCP server until cancelled or a handler fails.
 
@@ -145,6 +156,12 @@ async def serve(
     RuntimeError. It needs go.run(..., threads=0) and one server per thread.
     idle_timeout (seconds, ring only) closes a connection whose handler has
     waited that long in recv with nothing queued to send; recv then returns b"".
+
+    direct=True (ring only) keeps accepted sockets in io_uring fixed-file tables instead of the
+    process descriptor table, so limit may exceed RLIMIT_NOFILE. The kernel refuses a table larger
+    than the soft RLIMIT_NOFILE, so several rings carry the connections; table_size sets the
+    entries per ring (default: the soft limit). Accepting stops, it never fails, when the limit
+    is reached.
     """
     if limit < 1:
         raise ValueError("limit must be positive")
@@ -152,11 +169,15 @@ async def serve(
         raise ValueError(f"unknown backend {backend!r}")
     if idle_timeout is not None and (backend != "uring" or idle_timeout <= 0):
         raise ValueError("idle_timeout needs backend='uring' and a positive number of seconds")
+    if (direct or table_size is not None) and backend != "uring":
+        raise ValueError("direct and table_size need backend='uring'")
+    if table_size is not None and not direct:
+        raise ValueError("table_size needs direct=True")
     slots = Semaphore(limit)
     failed = t.Event()
     with ExitStack() as stack:
         if backend == "uring":
-            listeners = await _listen_ring(port, host, limit, idle_timeout)
+            listeners = await _listen_ring(port, host, limit, idle_timeout, direct, table_size)
         else:
             listeners = list(await listen(port, host=host))
         for listener in listeners:
