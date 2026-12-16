@@ -2,8 +2,8 @@ from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 
 from tonio.colored.net.owned import OwnedListener, OwnedStream, open_owned_listeners
+from tonio.colored.sync import Semaphore
 
-from ._channel import Chan
 from ._groups import ErrGroup
 
 
@@ -37,50 +37,48 @@ class Connection:
 type Handler = Callable[[Connection], Awaitable[None]]
 
 
-async def _accept(listener: OwnedListener, incoming: Chan[OwnedStream]) -> None:
+async def _accept(
+    listener: OwnedListener, handler: Handler, slots: Semaphore, group: ErrGroup
+) -> None:
     while True:
-        stream = await listener.accept()
+        # Hold a slot before accepting, so a full server leaves clients in the backlog.
+        await slots.__aenter__()
         try:
-            await incoming.send(stream)
+            stream = await listener.accept()
         except BaseException:
-            stream.close()
+            slots.release()
             raise
+        group.go(_handle(stream, handler, slots))
 
 
-async def _consume(incoming: Chan[OwnedStream], handler: Handler) -> None:
-    async for stream in incoming:
+async def _handle(stream: OwnedStream, handler: Handler, slots: Semaphore) -> None:
+    try:
         with stream:
-            try:
-                # Each handler gets its own task, including its own context when
-                # run(context=True). The consumer owns even an unstarted handler.
-                async with ErrGroup() as task:
-                    task.go(handler(Connection(stream)))
-            except _Disconnected:
-                # A disconnected client should not bring down other clients.
-                continue
+            await handler(Connection(stream))
+    except _Disconnected:
+        # A disconnected client should not bring down other clients.
+        pass
+    finally:
+        slots.release()
 
 
 async def serve(host: str, port: int, handler: Handler, *, limit: int = 256) -> None:
     """Run a bounded TCP server until cancelled or a handler fails.
 
-    At most limit handlers run at once. One connection can wait in the queue
-    and each listener can hold one more while waiting to enqueue it. On exit,
-    cancel and join handlers before releasing listeners and queued connections.
+    Each connection gets its own task. At most limit handlers run at once and
+    each listener can hold one more accepted connection. On exit, cancel and
+    join handlers before releasing the listeners.
     """
     if limit < 1:
         raise ValueError("limit must be positive")
-    incoming = Chan[OwnedStream](1)
+    slots = Semaphore(limit)
     with ExitStack() as stack:
         listeners = await open_owned_listeners(port, host=host)
         for listener in listeners:
             stack.callback(listener.close)
-        try:
-            async with ErrGroup() as group:
-                for listener in listeners:
-                    group.go(_accept(listener, incoming))
-                for _ in range(limit):
-                    group.go(_consume(incoming, handler))
-        finally:
-            incoming.close()
-            async for stream in incoming:
-                stream.close()
+        async with ErrGroup() as group:
+            first, *others = listeners
+            for listener in others:
+                group.go(_accept(listener, handler, slots, group))
+            # The group accepts new handlers only while this block is running.
+            await _accept(first, handler, slots, group)
