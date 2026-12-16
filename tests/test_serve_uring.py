@@ -297,7 +297,7 @@ def test_unusable_choices_fail_loudly_and_never_fall_back(monkeypatch: pytest.Mo
 
     # The kernel here has io_uring, so stand in for one that does not.
     monkeypatch.setattr(uring_module, "Uring", unavailable)
-    with pytest.raises(RuntimeError, match="io_uring is not available.*does not fall back"):
+    with pytest.raises(RuntimeError, match="does not fall back to epoll.*io_uring is not available"):
         run(no_ring)
 
 
