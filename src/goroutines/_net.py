@@ -1,43 +1,49 @@
+import sys
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
-from typing import TYPE_CHECKING, Literal, Protocol
+from types import CoroutineType
+from typing import Literal, Protocol, Self
 
 import tonio.colored as t
-from tonio.colored.net.owned import OwnedListener, OwnedStream, open_owned_listeners
+from tonio.colored.net.tcp import listen
 from tonio.colored.sync import Semaphore
 
 from ._groups import ErrGroup
 
-if TYPE_CHECKING:
-    from tonio.colored.net.uring import UringAcceptor, UringStream
+type Backend = Literal["epoll", "uring"]
 
 
 class Connection(Protocol):
-    """A TCP stream owned by one handler. The server closes it when the handler returns.
-
-    Both backends hand the handler an object with these calls, so one handler runs on either.
-    """
+    """A TCP stream owned by one handler. The server closes it when the handler returns."""
 
     @property
-    def disconnected(self) -> bool:
-        """True once recv or send_all raised because the peer went away."""
-        ...
+    def disconnected(self) -> bool: ...
 
-    def recv(self, size: int = ..., /) -> Awaitable[bytes]:
-        """Wait for up to size bytes. An empty result means the peer closed its side."""
-        ...
+    def recv(self, size: int = 65536) -> Awaitable[bytes]: ...
 
-    def send_all(self, data: bytes, /, *parts: bytes) -> Awaitable[None]: ...
+    def send_all(self, data: bytes, *parts: bytes) -> Awaitable[None]: ...
+
+    def close(self) -> None: ...
+
+    def __enter__(self) -> Self: ...
+
+    def __exit__(self, *args: object) -> None: ...
+
+
+class Listener(Protocol):
+    @property
+    def port(self) -> int: ...
+
+    def accept(self) -> Awaitable[Connection]: ...
 
     def close(self) -> None: ...
 
 
 type Handler = Callable[[Connection], Awaitable[None]]
-type Backend = Literal["epoll", "uring"]
 
 
 async def _accept(
-    listener: OwnedListener,
+    listener: Listener,
     handler: Handler,
     slots: Semaphore,
     group: ErrGroup,
@@ -45,33 +51,78 @@ async def _accept(
 ) -> None:
     try:
         while True:
-            # Hold a slot before accepting, so a full server leaves clients in the backlog.
-            await slots.__aenter__()
+            # Hold a slot before accepting. A full server leaves clients in the backlog.
+            # This is Semaphore.__aenter__ without a coroutine per connection.
+            if event := slots.acquire():
+                try:
+                    await event.waiter(None)
+                except t.exceptions.CancelledError:
+                    # Hand back the slot if the grantor already gave it to us.
+                    if not event.set():
+                        slots.release()
+                    raise
             try:
                 stream = await listener.accept()
             except BaseException:
                 slots.release()
                 raise
-            group.go(_handle(stream, handler, slots, failed))
+            conn = _Session(stream, slots, group, failed)
+            try:
+                work = handler(stream)
+                if not isinstance(work, CoroutineType):
+                    work = _await(work)
+            except BaseException:
+                conn.done()
+                raise
+            group._go_hooked(work, conn.error, conn.done)
     finally:
         failed.set()
 
 
-async def _handle(stream: OwnedStream, handler: Handler, slots: Semaphore, failed: t.Event) -> None:
-    try:
-        with stream:
-            await handler(stream)
-    except ConnectionError:
+async def _await(awaitable: Awaitable[None]) -> None:
+    await awaitable
+
+
+class _Session:
+    """What one connection needs when its handler fails or finishes."""
+
+    __slots__ = ("failed", "group", "slots", "stream")
+
+    def __init__(
+        self, stream: Connection, slots: Semaphore, group: ErrGroup, failed: t.Event
+    ) -> None:
+        self.stream = stream
+        self.slots = slots
+        self.group = group
+        self.failed = failed
+
+    def error(self, exc: BaseException) -> None:
         # A disconnected client should not bring down other clients. Any other
         # connection error belongs to the handler and stops the server.
-        if not stream.disconnected:
-            failed.set()
-            raise
-    except BaseException:
-        failed.set()
-        raise
-    finally:
-        slots.release()
+        if isinstance(exc, ConnectionError) and self.stream.disconnected:
+            return
+        self.failed.set()
+        self.group._failed(exc)
+
+    def done(self) -> None:
+        self.stream.close()
+        self.slots.release()
+
+
+async def _listen_ring(port: int, host: str, limit: int, idle_timeout: float | None) -> list[Listener]:
+    if sys.platform != "linux":
+        raise RuntimeError("backend='uring' needs Linux")
+    try:
+        from tonio.colored.net.uring import listen as ring_listen
+    except ImportError as exc:
+        raise RuntimeError("backend='uring' needs a TonIO build with io_uring support") from exc
+    try:
+        return await ring_listen(port, host=host, max_connections=limit, idle_timeout=idle_timeout)
+    except RuntimeError as exc:
+        raise RuntimeError(
+            f"backend='uring' does not fall back to epoll. It needs go.run(..., threads=0), one server per thread "
+            f"and a kernel with io_uring: {exc}"
+        ) from exc
 
 
 async def serve(
@@ -89,91 +140,29 @@ async def serve(
     each listener can hold one more accepted connection. On exit, cancel and
     join handlers before releasing the listeners.
 
-    backend="uring" runs the connections on an io_uring ring owned by the runtime
-    thread. It needs Linux 6.8 or newer and go.run(..., threads=0), and only one
-    such server can run at a time. It never falls back to epoll: if the ring
-    cannot be used, serve raises RuntimeError. With the ring, send_all returns
-    without suspending when the bytes were queued and suspends only while more
-    than 256 KiB of this connection's bytes are unsent. idle_timeout (seconds,
-    ring only) ends a recv that has waited that long with an empty result, so
-    the handler finishes as it would after a normal close.
+    backend="uring" runs the same handlers on an io_uring ring. It is chosen
+    explicitly and never falls back: if the ring cannot be used, serve raises
+    RuntimeError. It needs go.run(..., threads=0) and one server per thread.
+    idle_timeout (seconds, ring only) closes a connection whose handler has
+    waited that long in recv with nothing queued to send; recv then returns b"".
     """
     if limit < 1:
         raise ValueError("limit must be positive")
-    if backend == "uring":
-        await _serve_ring(host, port, handler, limit, idle_timeout)
-        return
-    if backend != "epoll":
-        raise ValueError(f"unknown backend {backend!r}, expected 'epoll' or 'uring'")
-    if idle_timeout is not None:
-        raise ValueError("idle_timeout needs backend='uring'")
+    if backend not in ("epoll", "uring"):
+        raise ValueError(f"unknown backend {backend!r}")
+    if idle_timeout is not None and (backend != "uring" or idle_timeout <= 0):
+        raise ValueError("idle_timeout needs backend='uring' and a positive number of seconds")
     slots = Semaphore(limit)
     failed = t.Event()
     with ExitStack() as stack:
-        listeners = await open_owned_listeners(port, host=host)
+        if backend == "uring":
+            listeners = await _listen_ring(port, host, limit, idle_timeout)
+        else:
+            listeners = list(await listen(port, host=host))
         for listener in listeners:
             stack.callback(listener.close)
         async with ErrGroup() as group:
             for listener in listeners:
                 group.go(_accept(listener, handler, slots, group, failed))
             # The group accepts new handlers only while this block is running.
-            await failed.wait()
-
-
-async def _accept_ring(
-    acceptor: UringAcceptor, handler: Handler, slots: Semaphore, group: ErrGroup, failed: t.Event
-) -> None:
-    try:
-        while True:
-            # Hold a slot before taking the next connection, as the epoll path does.
-            await slots.__aenter__()
-            try:
-                stream = await acceptor.accept()
-            except BaseException:
-                slots.release()
-                raise
-            group.go(_handle_ring(stream, handler, slots, failed))
-    finally:
-        failed.set()
-
-
-async def _handle_ring(stream: UringStream, handler: Handler, slots: Semaphore, failed: t.Event) -> None:
-    try:
-        with stream:
-            await handler(stream)
-    except OSError:
-        # The ring reports every socket failure as an error that sets disconnected.
-        # Anything else raised by the handler, even a ConnectionError, stops the server.
-        if not stream.disconnected:
-            failed.set()
-            raise
-    except BaseException:
-        failed.set()
-        raise
-    finally:
-        slots.release()
-
-
-async def _serve_ring(host: str, port: int, handler: Handler, limit: int, idle_timeout: float | None) -> None:
-    try:
-        from tonio.colored.net.uring import Uring, listen_sockets
-    except ImportError as exc:
-        raise RuntimeError("backend='uring' needs Linux and a TonIO build with io_uring support") from exc
-    try:
-        ring = Uring(max_connections=limit, idle_timeout=idle_timeout)
-    except OSError as exc:
-        raise RuntimeError(f"io_uring is not available here ({exc}); backend='uring' does not fall back to epoll") from exc
-    except RuntimeError as exc:
-        raise RuntimeError(f"backend='uring' needs go.run(..., threads=0) and one server per thread: {exc}") from exc
-    slots = Semaphore(limit)
-    failed = t.Event()
-    with ExitStack() as stack:
-        # Callbacks run last to first: handlers end first (the group below), then the ring, then the sockets.
-        sockets = await listen_sockets(port, host=host)
-        for sock in sockets:
-            stack.callback(sock.close)
-        stack.callback(ring.close)
-        acceptor = ring.listen(sockets)
-        async with ErrGroup() as group:
-            group.go(_accept_ring(acceptor, handler, slots, group, failed))
             await failed.wait()
