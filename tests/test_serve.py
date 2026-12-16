@@ -5,7 +5,7 @@ from threading import Lock
 import pytest
 import tonio.colored as t
 from tonio.colored.net import open_tcp_listeners, open_tcp_stream
-from tonio.colored.net.owned import OwnedListener, open_owned_listeners
+from tonio.colored.net.tcp import TcpListener, listen
 
 import goroutines as go
 from goroutines import _net
@@ -16,14 +16,14 @@ HOST = "127.0.0.1"
 
 async def _bind(monkeypatch: pytest.MonkeyPatch) -> int:
     # Bind once, without racing another process for a free test port.
-    (listener,) = await open_owned_listeners(0, host=HOST)
+    (listener,) = await listen(0, host=HOST)
     port = listener.port
 
-    async def bound(port: int, *, host: str) -> list[OwnedListener]:
+    async def bound(port: int, *, host: str) -> list[TcpListener]:
         assert host == HOST and port == listener.port
         return [listener]
 
-    monkeypatch.setattr(_net, "open_owned_listeners", bound)
+    monkeypatch.setattr(_net, "listen", bound)
     return port
 
 
