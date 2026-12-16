@@ -73,6 +73,23 @@ class WaitGroup:
             ):
                 work.close()
 
+    def _go_hooked(
+        self,
+        work: CoroutineType[object, object, object],
+        on_error: Callable[[BaseException], None],
+        on_done: Callable[[], None],
+    ) -> None:
+        """Spawn one coroutine with its own completion hooks, without a wrapper of ours.
+
+        on_done runs exactly once, even when the group no longer accepts jobs.
+        """
+        with self._lock:
+            if self._accepting():
+                self._scope.spawn(work, on_error=on_error, on_done=on_done)
+                return
+        work.close()
+        on_done()
+
     def _failed(self, exc: BaseException) -> None:
         with self._lock:
             if self._fail_fast and self._errors:
