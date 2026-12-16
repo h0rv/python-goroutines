@@ -24,7 +24,15 @@ async def _accept(
     try:
         while True:
             # Hold a slot before accepting. A full server leaves clients in the backlog.
-            await slots.__aenter__()
+            # This is Semaphore.__aenter__ without a coroutine per connection.
+            if event := slots.acquire():
+                try:
+                    await event.waiter(None)
+                except t.exceptions.CancelledError:
+                    # Hand back the slot if the grantor already gave it to us.
+                    if not event.set():
+                        slots.release()
+                    raise
             try:
                 stream = await listener.accept()
             except BaseException:
