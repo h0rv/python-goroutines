@@ -6,32 +6,8 @@ from tonio.colored.sync import Semaphore
 
 from ._groups import ErrGroup
 
-
-class _Disconnected(ConnectionError):
-    pass
-
-
-class Connection:
-    """A TCP stream owned by one handler. The server closes it on return."""
-
-    __slots__ = ("_stream",)
-
-    def __init__(self, stream: OwnedStream) -> None:
-        self._stream = stream
-
-    async def recv(self, size: int = 65536) -> bytes:
-        """Read up to size bytes. Empty bytes mean the peer finished sending."""
-        try:
-            return await self._stream.recv(size)
-        except ConnectionError as exc:
-            raise _Disconnected from exc
-
-    async def send_all(self, data: bytes, *parts: bytes) -> None:
-        """Send every part in order. One handler must own writes to the stream."""
-        try:
-            await self._stream.send_all(data, *parts)
-        except ConnectionError as exc:
-            raise _Disconnected from exc
+# A TCP stream owned by one handler. The server closes it when the handler returns.
+type Connection = OwnedStream
 
 
 type Handler = Callable[[Connection], Awaitable[None]]
@@ -54,10 +30,12 @@ async def _accept(
 async def _handle(stream: OwnedStream, handler: Handler, slots: Semaphore) -> None:
     try:
         with stream:
-            await handler(Connection(stream))
-    except _Disconnected:
-        # A disconnected client should not bring down other clients.
-        pass
+            await handler(stream)
+    except ConnectionError:
+        # A disconnected client should not bring down other clients. Any other
+        # connection error belongs to the handler and stops the server.
+        if not stream.disconnected:
+            raise
     finally:
         slots.release()
 
