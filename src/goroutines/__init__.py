@@ -4,6 +4,7 @@ import tonio.colored as _tonio
 
 from ._channel import Chan, ChannelClosed
 from ._groups import ErrGroup, WaitGroup
+from ._http import serve_http
 from ._net import Connection, serve
 from ._pool import for_each
 from ._runtime import Handle, block_on, go, offload, run
@@ -30,5 +31,6 @@ __all__ = [
     "run",
     "select",
     "serve",
+    "serve_http",
     "spawn",
 ]
