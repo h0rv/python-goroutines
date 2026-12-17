@@ -110,7 +110,8 @@ class _Session:
 
 
 async def _listen_ring(
-    port: int, host: str, limit: int, idle_timeout: float | None, direct: bool, table_size: int | None, listeners: int
+    port: int, host: str, limit: int, idle_timeout: float | None, direct: bool, table_size: int | None, listeners: int,
+    wait_min: int, wait_max: float | None,
 ) -> list[Listener]:
     if sys.platform != "linux":
         raise RuntimeError("backend='uring' needs Linux")
@@ -127,6 +128,8 @@ async def _listen_ring(
             direct=direct,
             table_size=table_size,
             listeners=listeners,
+            wait_min=wait_min,
+            wait_max=wait_max,
         )
     except RuntimeError as exc:
         raise RuntimeError(
@@ -146,6 +149,8 @@ async def serve(
     direct: bool = False,
     table_size: int | None = None,
     listeners: int = 1,
+    wait_min: int = 1,
+    wait_max: float | None = None,
 ) -> None:
     """Run a bounded TCP server until cancelled or a handler fails.
 
@@ -167,6 +172,10 @@ async def serve(
 
     listeners (ring only) opens that many sockets on the port with SO_REUSEPORT. One listen queue holds at
     most net.core.somaxconn waiting connections, so several queues carry a burst of new connections.
+
+    wait_min and wait_max (ring only): an idle loop sleeps until wait_min completions are ready or wait_max
+    seconds pass. A busy server then handles more requests per pass and enters the kernel less often, and
+    each request may wait up to wait_max longer.
     """
     if limit < 1:
         raise ValueError("limit must be positive")
@@ -178,13 +187,15 @@ async def serve(
         raise ValueError("direct and table_size need backend='uring'")
     if listeners < 1 or (listeners > 1 and backend != "uring"):
         raise ValueError("listeners must be positive, and more than one needs backend='uring'")
+    if (wait_min != 1 or wait_max is not None) and backend != "uring":
+        raise ValueError("wait_min and wait_max need backend='uring'")
     if table_size is not None and not direct:
         raise ValueError("table_size needs direct=True")
     slots = Semaphore(limit)
     failed = t.Event()
     with ExitStack() as stack:
         if backend == "uring":
-            opened = await _listen_ring(port, host, limit, idle_timeout, direct, table_size, listeners)
+            opened = await _listen_ring(port, host, limit, idle_timeout, direct, table_size, listeners, wait_min, wait_max)
         else:
             opened = list(await listen(port, host=host))
         for listener in opened:
