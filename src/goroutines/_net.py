@@ -110,7 +110,7 @@ class _Session:
 
 
 async def _listen_ring(
-    port: int, host: str, limit: int, idle_timeout: float | None, direct: bool, table_size: int | None
+    port: int, host: str, limit: int, idle_timeout: float | None, direct: bool, table_size: int | None, listeners: int
 ) -> list[Listener]:
     if sys.platform != "linux":
         raise RuntimeError("backend='uring' needs Linux")
@@ -126,6 +126,7 @@ async def _listen_ring(
             idle_timeout=idle_timeout,
             direct=direct,
             table_size=table_size,
+            listeners=listeners,
         )
     except RuntimeError as exc:
         raise RuntimeError(
@@ -144,6 +145,7 @@ async def serve(
     idle_timeout: float | None = None,
     direct: bool = False,
     table_size: int | None = None,
+    listeners: int = 1,
 ) -> None:
     """Run a bounded TCP server until cancelled or a handler fails.
 
@@ -162,6 +164,9 @@ async def serve(
     than the soft RLIMIT_NOFILE, so several rings carry the connections; table_size sets the
     entries per ring (default: the soft limit). Accepting stops, it never fails, when the limit
     is reached.
+
+    listeners (ring only) opens that many sockets on the port with SO_REUSEPORT. One listen queue holds at
+    most net.core.somaxconn waiting connections, so several queues carry a burst of new connections.
     """
     if limit < 1:
         raise ValueError("limit must be positive")
@@ -171,19 +176,21 @@ async def serve(
         raise ValueError("idle_timeout needs backend='uring' and a positive number of seconds")
     if (direct or table_size is not None) and backend != "uring":
         raise ValueError("direct and table_size need backend='uring'")
+    if listeners < 1 or (listeners > 1 and backend != "uring"):
+        raise ValueError("listeners must be positive, and more than one needs backend='uring'")
     if table_size is not None and not direct:
         raise ValueError("table_size needs direct=True")
     slots = Semaphore(limit)
     failed = t.Event()
     with ExitStack() as stack:
         if backend == "uring":
-            listeners = await _listen_ring(port, host, limit, idle_timeout, direct, table_size)
+            opened = await _listen_ring(port, host, limit, idle_timeout, direct, table_size, listeners)
         else:
-            listeners = list(await listen(port, host=host))
-        for listener in listeners:
+            opened = list(await listen(port, host=host))
+        for listener in opened:
             stack.callback(listener.close)
         async with ErrGroup() as group:
-            for listener in listeners:
+            for listener in opened:
                 group.go(_accept(listener, handler, slots, group, failed))
             # The group accepts new handlers only while this block is running.
             await failed.wait()
