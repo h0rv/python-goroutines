@@ -281,6 +281,7 @@ async def _serve_ring(
     multishot: bool,
     wait_min: int,
     wait_max: float | None,
+    lazy_rings: bool,
 ) -> None:
     if sys.platform != "linux":
         raise RuntimeError("backend='uring' needs Linux")
@@ -297,6 +298,7 @@ async def _serve_ring(
             multishot=multishot,
             wait_min=wait_min,
             wait_max=wait_max,
+            lazy_rings=lazy_rings,
         )
     except OSError as exc:
         raise RuntimeError(f"io_uring is not available here: {exc}") from exc
@@ -334,6 +336,7 @@ async def serve_http(
     multishot: bool = False,
     wait_min: int = 1,
     wait_max: float | None = None,
+    lazy_rings: bool = False,
     headers: Sequence[str] = (),
     max_head: int = 16384,
     max_body: int = 1_048_576,
@@ -370,6 +373,9 @@ async def serve_http(
     multishot=True arms one receive per connection that stays armed, so the ring does not
     queue a new receive after every request. wait_min and wait_max let a pass wait for
     several completions, at most wait_max seconds. All three need backend="uring".
+
+    With lazy_rings=True the io_uring loop enters each extra ring at most once per pass
+    and only when it has work. Batching can then delay replies on those rings.
     """
     if limit < 1:
         raise ValueError("limit must be positive")
@@ -380,8 +386,8 @@ async def serve_http(
     parser = HeadParser([*headers, "transfer-encoding"], max_head=max_head, max_content_length=max_body)
     config = _Config(handler, parser, refusal, drop, max_head + max_body)
     if backend == "epoll":
-        if multishot or wait_min != 1 or wait_max is not None:
-            raise ValueError("multishot, wait_min and wait_max need backend='uring'")
+        if multishot or wait_min != 1 or wait_max is not None or lazy_rings:
+            raise ValueError("multishot, wait_min, wait_max and lazy_rings need backend='uring'")
         if idle_timeout is not None or direct or table_size is not None or listeners != 1:
             raise ValueError("idle_timeout, direct, table_size and listeners need backend='uring'")
         await serve(host, port, lambda conn: _stream_loop(config, conn), limit=limit)
@@ -392,4 +398,7 @@ async def serve_http(
         raise ValueError("listeners must be positive")
     if table_size is not None and not direct:
         raise ValueError("table_size needs direct=True")
-    await _serve_ring(host, port, config, limit, idle_timeout, direct, table_size, listeners, multishot, wait_min, wait_max)
+    await _serve_ring(
+        host, port, config, limit, idle_timeout, direct, table_size, listeners, multishot, wait_min, wait_max,
+        lazy_rings,
+    )
