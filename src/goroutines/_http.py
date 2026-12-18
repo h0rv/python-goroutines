@@ -278,6 +278,9 @@ async def _serve_ring(
     direct: bool,
     table_size: int | None,
     listeners: int,
+    multishot: bool,
+    wait_min: int,
+    wait_max: float | None,
 ) -> None:
     if sys.platform != "linux":
         raise RuntimeError("backend='uring' needs Linux")
@@ -286,7 +289,15 @@ async def _serve_ring(
     except ImportError as exc:
         raise RuntimeError("backend='uring' needs a TonIO build with io_uring support") from exc
     try:
-        ring = Uring(max_connections=limit, idle_timeout=idle_timeout, direct=direct, table_size=table_size)
+        ring = Uring(
+            max_connections=limit,
+            idle_timeout=idle_timeout,
+            direct=direct,
+            table_size=table_size,
+            multishot=multishot,
+            wait_min=wait_min,
+            wait_max=wait_max,
+        )
     except OSError as exc:
         raise RuntimeError(f"io_uring is not available here: {exc}") from exc
     except RuntimeError as exc:
@@ -320,6 +331,9 @@ async def serve_http(
     direct: bool = False,
     table_size: int | None = None,
     listeners: int = 1,
+    multishot: bool = False,
+    wait_min: int = 1,
+    wait_max: float | None = None,
     headers: Sequence[str] = (),
     max_head: int = 16384,
     max_body: int = 1_048_576,
@@ -352,6 +366,10 @@ async def serve_http(
     runs the parser and the handler straight from the ring's completions. limit, idle_timeout,
     direct, table_size and listeners mean what they mean for go.serve. The epoll backend
     accepts only limit.
+
+    multishot=True arms one receive per connection that stays armed, so the ring does not
+    queue a new receive after every request. wait_min and wait_max let a pass wait for
+    several completions, at most wait_max seconds. All three need backend="uring".
     """
     if limit < 1:
         raise ValueError("limit must be positive")
@@ -362,6 +380,8 @@ async def serve_http(
     parser = HeadParser([*headers, "transfer-encoding"], max_head=max_head, max_content_length=max_body)
     config = _Config(handler, parser, refusal, drop, max_head + max_body)
     if backend == "epoll":
+        if multishot or wait_min != 1 or wait_max is not None:
+            raise ValueError("multishot, wait_min and wait_max need backend='uring'")
         if idle_timeout is not None or direct or table_size is not None or listeners != 1:
             raise ValueError("idle_timeout, direct, table_size and listeners need backend='uring'")
         await serve(host, port, lambda conn: _stream_loop(config, conn), limit=limit)
@@ -372,4 +392,4 @@ async def serve_http(
         raise ValueError("listeners must be positive")
     if table_size is not None and not direct:
         raise ValueError("table_size needs direct=True")
-    await _serve_ring(host, port, config, limit, idle_timeout, direct, table_size, listeners)
+    await _serve_ring(host, port, config, limit, idle_timeout, direct, table_size, listeners, multishot, wait_min, wait_max)
